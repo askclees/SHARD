@@ -988,7 +988,10 @@ public sealed class MainWindowViewModel : ViewModelBase
             Pages,
             pageNumber => Database?.ReadPage(pageNumber),
             pageNumber => _pageTableMap?.GetValueOrDefault(pageNumber),
-            tableName => Database?.GetTableSchema(tableName));
+            tableName => Database?.GetTableSchema(tableName),
+            () => Database?.Header.PageSize ?? 0,
+            () => WalTab?.WalFile,
+            () => JournalTab?.JournalFile);
         QueryTab  = new QueryViewModel();
 
         PageTypeFilters = new List<PageTypeToggleViewModel>

@@ -696,10 +696,46 @@ public partial class MainWindow : Window
         Vm.SearchTab.SelectedGroup = group;
     }
 
+    // The hit last clicked, so Show in WAL/Journal tab can scroll to it
+    private SearchHitViewModel? _lastSearchHit;
+
     private void OnSearchHitClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: SearchHitViewModel hit }) return;
+        _lastSearchHit = hit;
         this.FindControl<HexView>("SearchHexView")?.ScrollToByteOffset(hit.Offset);
+    }
+
+    /// <summary>Opens a WAL frame's or journal record's hits in its own tab: selects the frame or
+    /// record there and scrolls its hex view to the hit last clicked (or the first hit).</summary>
+    private void OnSearchShowInTabClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: SearchPageGroupViewModel group }) return;
+        var hit = _lastSearchHit is { } last && group.Hits.Contains(last) ? last : group.Hits.FirstOrDefault();
+
+        string tabName, listName, hexName;
+        switch (group.Source)
+        {
+            case Core.Search.SearchSource.Wal when Vm.WalTab is { } wal && group.Index <= wal.Frames.Count:
+                wal.SelectedFrame = wal.Frames[group.Index - 1];
+                (tabName, listName, hexName) = ("WalTabItem", "WalFrameList", "WalHexView");
+                break;
+            case Core.Search.SearchSource.Journal when Vm.JournalTab is { } journal && group.Index <= journal.Records.Count:
+                journal.SelectedRecord = journal.Records[group.Index - 1];
+                (tabName, listName, hexName) = ("JournalTabItem", "JournalRecordList", "JournalHexView");
+                break;
+            default:
+                return;
+        }
+
+        this.FindControl<TabControl>("MainTabControl")!.SelectedItem = this.FindControl<TabItem>(tabName);
+        // After the tab has laid out its frame/record list and hex view
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            var list = this.FindControl<ListBox>(listName);
+            if (list?.SelectedItem is { } item) list.ScrollIntoView(item);
+            if (hit is not null) this.FindControl<HexView>(hexName)?.ScrollToByteOffset(hit.Offset);
+        }, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     // ── Record recovery ──────────────────────────────────────────────────────

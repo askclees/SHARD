@@ -1368,11 +1368,30 @@
                                              FontFamily="Courier New"
                                              FontSize="12"
                                              KeyDown="OnSearchBoxKeyDown" />
-                                    <CheckBox Grid.Column="1"
-                                              Content="Ignore case"
-                                              IsChecked="{Binding SearchTab.IgnoreCase}"
-                                              ToolTip.Tip="Match letters regardless of case. Letters written as hex escapes fold too: \x41 also matches 'a'."
-                                              Margin="8,0,0,0" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
+                                        <!-- Where to search: only offered once a WAL or journal is loaded -->
+                                        <CheckBox Content="Database"
+                                                  IsChecked="{Binding SearchTab.SearchDatabase}"
+                                                  ToolTip.Tip="Search the database file's pages">
+                                            <CheckBox.IsVisible>
+                                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                                    <Binding Path="HasWal" />
+                                                    <Binding Path="HasJournal" />
+                                                </MultiBinding>
+                                            </CheckBox.IsVisible>
+                                        </CheckBox>
+                                        <CheckBox Content="WAL"
+                                                  IsChecked="{Binding SearchTab.SearchWal}"
+                                                  IsVisible="{Binding HasWal}"
+                                                  ToolTip.Tip="Search every frame of the WAL, including frames SQLite wouldn't use" />
+                                        <CheckBox Content="Journal"
+                                                  IsChecked="{Binding SearchTab.SearchJournal}"
+                                                  IsVisible="{Binding HasJournal}"
+                                                  ToolTip.Tip="Search every record of the rollback journal, whatever its status" />
+                                        <CheckBox Content="Ignore case"
+                                                  IsChecked="{Binding SearchTab.IgnoreCase}"
+                                                  ToolTip.Tip="Match letters regardless of case. Letters written as hex escapes fold too: \x41 also matches 'a'." />
+                                    </StackPanel>
                                     <Button Grid.Column="2"
                                             Content="Search"
                                             Command="{Binding SearchTab.SearchCommand}"
@@ -1417,7 +1436,7 @@
                             <!-- Results: grouped list + hex view -->
                             <Grid Grid.Row="3"
                                   IsVisible="{Binding SearchTab.HasResults}"
-                                  ColumnDefinitions="455,4,*">
+                                  ColumnDefinitions="520,4,*">
 
                                 <!-- Left: page groups -->
                                 <ScrollViewer Grid.Column="0"
@@ -1431,6 +1450,13 @@
                                                           IsExpanded="False"
                                                           Expanded="OnSearchGroupExpanded"
                                                           Margin="0,2,0,0">
+                                                    <StackPanel>
+                                                    <Button Content="{Binding ShowInTabLabel}"
+                                                            IsVisible="{Binding CanShowInTab}"
+                                                            Click="OnSearchShowInTabClicked"
+                                                            Padding="8,2"
+                                                            Margin="8,2,0,2"
+                                                            FontSize="11" />
                                                     <ItemsControl ItemsSource="{Binding Hits}"
                                                                   Margin="8,2,0,2">
                                                         <ItemsControl.ItemTemplate>
@@ -1446,6 +1472,7 @@
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
                                                     </ItemsControl>
+                                                    </StackPanel>
                                                 </Expander>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
@@ -1721,6 +1748,7 @@
 
                                 <!-- Frame list -->
                                 <ListBox Grid.Column="0"
+                                         x:Name="WalFrameList"
                                          ItemsSource="{Binding WalTab.Frames}"
                                          SelectedItem="{Binding WalTab.SelectedFrame}">
                                     <ListBox.ItemTemplate>
@@ -2090,6 +2118,7 @@
 
                                 <!-- Record list -->
                                 <ListBox Grid.Column="0"
+                                         x:Name="JournalRecordList"
                                          ItemsSource="{Binding JournalTab.Records}"
                                          SelectedItem="{Binding JournalTab.SelectedRecord}">
                                     <ListBox.ItemTemplate>
