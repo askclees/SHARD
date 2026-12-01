@@ -28,6 +28,15 @@ public sealed class SearchViewModel : ViewModelBase
         set => this.RaiseAndSetIfChanged(ref _pattern, value);
     }
 
+    private bool _ignoreCase;
+    /// <summary>Match letters regardless of case. Off by default, so a pattern matches
+    /// exactly what was typed.</summary>
+    public bool IgnoreCase
+    {
+        get => _ignoreCase;
+        set => this.RaiseAndSetIfChanged(ref _ignoreCase, value);
+    }
+
     // ── State ─────────────────────────────────────────────────────────────────
 
     private string? _errorMessage;
@@ -127,7 +136,7 @@ public sealed class SearchViewModel : ViewModelBase
         Regex regex;
         try
         {
-            regex = new Regex(_pattern, RegexOptions.Compiled);
+            regex = BuildRegex(_pattern, _ignoreCase);
         }
         catch (ArgumentException ex)
         {
@@ -190,6 +199,19 @@ public sealed class SearchViewModel : ViewModelBase
         {
             Summary = "";
         }
+    }
+
+    /// <summary>
+    /// Builds the search regex. Page bytes are searched as Latin-1 text, so ignoring case
+    /// folds ASCII letters and the Latin-1 accented letters (À–Þ with à–þ). It's
+    /// culture-invariant so results don't depend on the machine's locale. Letters written as
+    /// hex escapes fold too: with case ignored, <c>\x41</c> matches both 'A' and 'a'.
+    /// </summary>
+    public static Regex BuildRegex(string pattern, bool ignoreCase)
+    {
+        var options = RegexOptions.Compiled;
+        if (ignoreCase) options |= RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        return new Regex(pattern, options);
     }
 
     // ── Reset ─────────────────────────────────────────────────────────────────
