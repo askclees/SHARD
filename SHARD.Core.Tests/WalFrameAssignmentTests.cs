@@ -1,5 +1,7 @@
 using Microsoft.Data.Sqlite;
+using SHARD.Core.Enums;
 using SHARD.Core.Pages;
+using SHARD.Core.Records;
 using SHARD.Core.Session;
 using SHARD.Core.Shadow;
 
@@ -52,8 +54,10 @@ public class WalFrameAssignmentTests : IDisposable
         var missing = unmatchedIds.Except(recoveredBefore).ToList();
         Assert.NotEmpty(missing);
 
-        int inserted = session.AddWalFramesToTable(project, wal, unmatched, "a");
-        Assert.True(inserted >= missing.Count);
+        var result = session.AddWalFramesToTable(project, wal, unmatched, "a");
+        Assert.Empty(result.Rejected);
+        Assert.Equal(0, result.TypeMismatches);
+        Assert.True(result.Inserted >= missing.Count);
 
         var after = RecoveredRows(project, "a");
         // Every deleted row the frames held is now recovered, once, and the assignment adds none of the live rows
@@ -77,10 +81,10 @@ public class WalFrameAssignmentTests : IDisposable
         // — every frame assigned, including any whose rows had all come from another frame already
         Assert.Equal(unmatched.ToHashSet(), assigned.Keys.ToHashSet());
         Assert.All(assigned.Values, tables => Assert.Equal(["a"], tables));
-        Assert.Equal(["a", "b"], session.TablesForWalFrames(project, wal));
+        Assert.Equal(["a", "b", "d", "e", "f"], session.TablesForWalFrames(project, wal).Select(t => t.TableName));
 
         // Assigning the same frames again adds nothing
-        Assert.Equal(0, session.AddWalFramesToTable(project, wal, unmatched, "a"));
+        Assert.Equal(0, session.AddWalFramesToTable(project, wal, unmatched, "a").Inserted);
         Assert.Equal(after.Count, RecoveredRows(project, "a").Count);
     }
 
@@ -105,7 +109,101 @@ public class WalFrameAssignmentTests : IDisposable
             .ToList();
         Assert.NotEmpty(notLeaves);
         Assert.DoesNotContain(fixture.Session.FindUnmatchedWalFrames(fixture.Project, wal), notLeaves.Contains);
-        Assert.Equal(0, fixture.Session.AddWalFramesToTable(fixture.Project, wal, notLeaves, "a"));
+        Assert.Equal(0, fixture.Session.AddWalFramesToTable(fixture.Project, wal, notLeaves, "a").Inserted);
+    }
+
+    [Fact]
+    public void OnlyTablesTheRecordsFit_AreOffered()
+    {
+        using var fixture = Open();
+        var (session, project) = (fixture.Session, fixture.Project);
+        var wal = session.Wal!;
+        var pages = session.FindUnmatchedWalFrames(project, wal)
+            .Select(f => (TableBTreeLeafPage)wal.Frames[f - 1].Page)
+            .ToList();
+
+        var fitting = RecordFit.FittingTables(session.TablesForWalFrames(project, wal), pages)
+            .ToDictionary(t => t.Schema.TableName, t => t.TypeMismatches);
+
+        // a and b have a's shape; f has room for its two fields but expects an integer where a has
+        // text, so it fits with a mismatch per record; d has one column too few, and e's rowid is
+        // where a's records have text
+        Assert.Equal(["a", "b", "f"], fitting.Keys.Order());
+        Assert.Equal(0, fitting["a"]);
+        Assert.Equal(0, fitting["b"]);
+        Assert.Equal(pages.Sum(p => p.Cells.Count), fitting["f"]);
+    }
+
+    [Theory]
+    [InlineData("d", "fields, but d has 1 column")]
+    [InlineData("e", "(the rowid) would be NULL")]
+    public void AssigningToATableTheRecordsDontFit_AddsNothing(string table, string reason)
+    {
+        using var fixture = Open();
+        var (session, project) = (fixture.Session, fixture.Project);
+        var wal = session.Wal!;
+        session.SyncAndRecoverWal(project, wal);
+        var unmatched = session.FindUnmatchedWalFrames(project, wal);
+        long before = RecoveredCount(project, table);
+
+        var result = session.AddWalFramesToTable(project, wal, unmatched, table);
+
+        Assert.Equal(0, result.Inserted);
+        Assert.Equal(unmatched.Order(), result.Rejected.Select(r => r.Frame).Order());
+        Assert.All(result.Rejected, r => Assert.Contains(reason, r.Reason));
+        Assert.Equal(before, RecoveredCount(project, table));
+        Assert.Empty(EvidenceSession.ReadAssignedWalFrames(project));
+    }
+
+    [Fact]
+    public void RecordFit_AllowsFewerFields_ButNotMore()
+    {
+        // A record of (NULL rowid slot, 'x'): fits a table with more columns (one added later by
+        // ALTER TABLE ADD COLUMN leaves older records short), not one with fewer
+        var cell = new BTreeLeafCell([0x04, 0x07, 0x03, 0x00, 0x0F, (byte)'x'],
+            new SHARD.Core.Decoding.Varint([0x04]), TextEncoding.Utf8, 0);
+        var wider    = Schema("CREATE TABLE w (id INTEGER PRIMARY KEY, v TEXT, added INTEGER)");
+        var narrower = Schema("CREATE TABLE n (v TEXT)");
+
+        Assert.Null(RecordFit.Check(cell, wider, RecordStructure.FromSchema(wider), out int mismatches));
+        Assert.Equal(0, mismatches);
+        Assert.Contains("2 fields, but n has 1 column", RecordFit.Check(cell, narrower, RecordStructure.FromSchema(narrower), out _));
+
+        static SHARD.Core.Schema.TableSchema Schema(string sql) => SHARD.Core.Schema.CreateTableParser.ExtractTableSchema(sql)!;
+    }
+
+    [Fact]
+    public void PagesBeyondTheFile_AreRecoveredWhenOnlyOneTableFitsTheirRecords()
+    {
+        // Built from the file alone, the WAL's pages are beyond its end, so recovery picks the one
+        // table whose shape fits every record. That count includes the rowid alias's NULL slot.
+        string live = Path.Combine(_dir, $"live_{Guid.NewGuid():N}.db");
+        using (var c = new SqliteConnection($"Data Source={live};Pooling=False"))
+        {
+            c.Open();
+            Exec(c, "PRAGMA page_size = 1024; CREATE TABLE a (id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE d (v TEXT);");
+            Exec(c, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; PRAGMA wal_checkpoint(TRUNCATE);");
+            Exec(c, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100) " +
+                    "INSERT INTO a SELECT i, 'a-' || i || printf('%.*c', 60, ' ') FROM n;");
+            CopyShared(live, live + ".copy");
+            CopyShared(live + "-wal", live + ".copy-wal");
+        }
+        string db = live + ".copy";
+        var wal = new SHARD.Core.WAL.WalFile(db + "-wal", TextEncoding.Utf8, 0);
+        using var file = SqliteForensicDatabase.Open(db);
+        Assert.Contains(wal.Frames, f => f.Header.PageNumber > file.PageCount && f.Page is TableBTreeLeafPage);
+
+        string shadow = Path.Combine(_dir, $"shadow_{Guid.NewGuid():N}.db");
+        ShadowDatabaseBuilder.Create(shadow, file);
+        using var connection = new SqliteConnection($"Data Source={shadow};Pooling=False");
+        connection.Open();
+        ShadowDatabaseBuilder.InsertWalDeletedRows(connection, file, wal);
+
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"SELECT count(DISTINCT id) FROM {ShadowDatabaseBuilder.RecoveredTablePrefix}a " +
+                          $"WHERE {ShadowDatabaseBuilder.RecoveryMethodColumn} = '{ShadowDatabaseBuilder.RecoveryMethodWalFrame}'";
+        Assert.Equal(100L, (long)cmd.ExecuteScalar()!);
+        Assert.Empty(ShadowDatabaseBuilder.FindUnmatchedWalFrames(connection, file, wal));
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -134,8 +232,11 @@ public class WalFrameAssignmentTests : IDisposable
         string live = Path.Combine(_dir, $"live_{Guid.NewGuid():N}.db");
         using var c = new SqliteConnection($"Data Source={live};Pooling=False");
         c.Open();
+        // b has a's shape; d has one column too few for a's records, e has its rowid alias where a
+        // has text, and f has room for them but an INTEGER column where a has TEXT
         Exec(c, "PRAGMA page_size = 1024; CREATE TABLE a (id INTEGER PRIMARY KEY, v TEXT); " +
-                "CREATE TABLE b (id INTEGER PRIMARY KEY, v TEXT);");
+                "CREATE TABLE b (id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE d (v TEXT); " +
+                "CREATE TABLE e (x TEXT, id INTEGER PRIMARY KEY); CREATE TABLE f (id INTEGER PRIMARY KEY, n INTEGER);");
         Exec(c, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; PRAGMA wal_checkpoint(TRUNCATE);");
         // a's rows span many leaf pages, all written to the WAL
         Exec(c, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) " +
@@ -149,6 +250,15 @@ public class WalFrameAssignmentTests : IDisposable
         CopyShared(live, copy);
         CopyShared(live + "-wal", copy + "-wal");
         return copy;
+    }
+
+    private static long RecoveredCount(ShadowProject project, string table)
+    {
+        using var c = new SqliteConnection($"Data Source={project.ShadowDatabasePath};Mode=ReadOnly;Pooling=False");
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = $"SELECT count(*) FROM {ShadowDatabaseBuilder.RecoveredTablePrefix}{table}";
+        return (long)cmd.ExecuteScalar()!;
     }
 
     private static HashSet<long> RecoveredIds(ShadowProject project, string table) =>

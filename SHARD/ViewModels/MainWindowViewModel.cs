@@ -1775,16 +1775,24 @@ public sealed class MainWindowViewModel : ViewModelBase
         if (Project is null || WalTab is null || _session is null || IsLoading) return;
         var (session, project, walTab) = (_session, Project, WalTab);
         var frames = walTab.SelectedUnmatchedFrameNumbers;
-        if (walTab.AssignTable is not { } table || frames.Count == 0) return;
+        if (walTab.AssignTable?.Name is not { } table || frames.Count == 0) return;
 
         BeginBusy();
         try
         {
             Report($"Adding records from {frames.Count} WAL frame{(frames.Count == 1 ? "" : "s")} to {table}…");
-            int inserted = await InBackground(() => session.AddWalFramesToTable(project, walTab.WalFile, frames, table));
-            StatusText = $"{inserted} record{(inserted == 1 ? "" : "s")} added to {table} from WAL frame{(frames.Count == 1 ? "" : "s")} " +
-                         string.Join(", ", frames) +
-                         (inserted == 0 ? " (all were already live or recovered)" : "");
+            var result = await InBackground(() => session.AddWalFramesToTable(project, walTab.WalFile, frames, table));
+            var added = frames.Except(result.Rejected.Select(r => r.Frame)).ToList();
+            int inserted = result.Inserted;
+            var status = new List<string>();
+            if (added.Count > 0)
+                status.Add($"{inserted} record{(inserted == 1 ? "" : "s")} added to {table} from WAL frame{(added.Count == 1 ? "" : "s")} " +
+                           string.Join(", ", added) + (inserted == 0 ? " (all were already live or recovered)" : ""));
+            if (result.TypeMismatches > 0)
+                status.Add($"{result.TypeMismatches} value{(result.TypeMismatches == 1 ? "" : "s")} of a type {table}'s columns wouldn't hold");
+            foreach (var (frame, reason) in result.Rejected)
+                status.Add($"frame {frame} not added: {reason}");
+            StatusText = string.Join("  ·  ", status);
             await RefreshWalMatchStateAsync();
             await UpdateRowStatesAsync();
         }

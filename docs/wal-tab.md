@@ -62,6 +62,12 @@ These frames are marked **NO TABLE**, and the status bar says how many there are
 2. Select the frames whose records belong to one table (Ctrl/Shift-click, or Ctrl+A for all of them). Only unmatched frames in the selection are used.
 3. Choose the table and click **Add records**.
 
+Only tables that every record in the selected frames fits are offered:
+- a record can't have more fields than the table has columns. It can have fewer, since a column added later with `ALTER TABLE ADD COLUMN` leaves older records shorter;
+- where the table has an `INTEGER PRIMARY KEY` (rowid) column, the record must hold NULL in that column's place, as SQLite always stores it there.
+
+A value of a type the column wouldn't normally hold (e.g. text in an `INTEGER` column), or a NULL in a `NOT NULL` column, doesn't rule a table out, because SQLite allows it, but the list shows how many such values each table would get, e.g. `messages  (124 values of unexpected type)`. A table that fits with many of them is probably the wrong one. The same check runs again when the records are added: a frame that doesn't fit isn't added, and the status bar says why.
+
 Their records are recovered into `_shard_recovered_<table>` the same way as automatic WAL recovery: rows that are live or already recovered aren't added again. They're tagged `wal_frame_assigned` (or `wal_previous_version_assigned` for an older version of a live row), with the frame in `_wal_frame`, so a report can always tell them from records SHARD attributed itself. Deleted data inside those frames is tagged `wal_frame_assigned` too, since its table is also the analyst's choice.
 
 An assigned frame shows **→ table** instead of **NO TABLE**, even if all its records had already come from another frame. Each assignment is kept in the project's `_shard_wal_frame_assignments` table (frame, table, time and records added), so it's still shown when the project is reopened.

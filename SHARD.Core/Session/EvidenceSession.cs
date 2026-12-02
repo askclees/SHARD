@@ -518,9 +518,10 @@ public sealed class EvidenceSession : IDisposable
         return ShadowDatabaseBuilder.FindUnmatchedWalFrames(connection, WalRecoverySource(project, wal), wal, flags);
     }
 
-    /// <summary>The tables <see cref="AddWalFramesToTable"/> can add <paramref name="wal"/>'s frames to.</summary>
-    public IReadOnlyList<string> TablesForWalFrames(ShadowProject project, WalFile wal) =>
-        ShadowDatabaseBuilder.RecoverableTableNames(WalRecoverySource(project, wal));
+    /// <summary>The tables <see cref="AddWalFramesToTable"/> can add <paramref name="wal"/>'s frames
+    /// to, before checking which ones the frames' records fit (see <see cref="RecordFit.FittingTables"/>).</summary>
+    public IReadOnlyList<TableSchema> TablesForWalFrames(ShadowProject project, WalFile wal) =>
+        ShadowDatabaseBuilder.RecoverableTables(WalRecoverySource(project, wal));
 
     /// <summary>The frames whose records were added to a table by hand, and which table(s) — see
     /// <see cref="ShadowDatabaseBuilder.ReadAssignedWalFrames"/>.</summary>
@@ -534,9 +535,10 @@ public sealed class EvidenceSession : IDisposable
     /// <summary>
     /// Recovers the records of <paramref name="frameNumbers"/> (1-based) into
     /// <paramref name="tableName"/>'s recovered table, as assigned by the analyst — see
-    /// <see cref="ShadowDatabaseBuilder.InsertAssignedWalFrameRows"/>. Returns the number inserted.
+    /// <see cref="ShadowDatabaseBuilder.InsertAssignedWalFrameRows"/>, which also skips frames whose
+    /// records don't fit the table.
     /// </summary>
-    public int AddWalFramesToTable(ShadowProject project, WalFile wal, IEnumerable<int> frameNumbers,
+    public ShadowDatabaseBuilder.WalFrameAssignmentResult AddWalFramesToTable(ShadowProject project, WalFile wal, IEnumerable<int> frameNumbers,
         string tableName, RecoveryFlags? flags = null)
     {
         using var connection = new SqliteConnection($"Data Source={project.ShadowDatabasePath}");

@@ -997,11 +997,15 @@ public static class ShadowDatabaseBuilder
     /// recovered, isn't added again — and tagged <see cref="RecoveryMethodWalFrameAssigned"/> (or
     /// <see cref="RecoveryMethodWalPreviousVersionAssigned"/> for an older version of a live row),
     /// so the manual attribution stays visible. Frames that don't hold a table leaf page are
-    /// ignored. Returns the number of records inserted.
+    /// ignored.
     /// </summary>
+    /// <remarks>Each frame's records are first checked against the table (<see cref="RecordFit"/>):
+    /// a frame whose records don't fit isn't added, and is returned in
+    /// <see cref="WalFrameAssignmentResult.Rejected"/> with the reason. Values of an unexpected
+    /// type don't stop a frame; they're counted in <see cref="WalFrameAssignmentResult.TypeMismatches"/>.</remarks>
     /// <exception cref="ArgumentException"><paramref name="tableName"/> isn't a user table of
     /// <paramref name="database"/> with a parseable schema.</exception>
-    public static int InsertAssignedWalFrameRows(
+    public static WalFrameAssignmentResult InsertAssignedWalFrameRows(
         SqliteConnection connection,
         SqliteForensicDatabase database,
         WalFile wal,
@@ -1016,7 +1020,23 @@ public static class ShadowDatabaseBuilder
             flags ?? RecoveryFlags.Default, createRecoveredTables: true);
         if (context is null || !context.AllSchemas.TryGetValue(tableName, out var table))
             throw new ArgumentException($"'{tableName}' isn't a table whose records can be recovered", nameof(tableName));
-        if (images.Count == 0) return 0;
+
+        // Only frames whose records could be the table's
+        var structure = RecordStructure.FromSchema(table.Schema);
+        var rejected = new List<(int Frame, string Reason)>();
+        int typeMismatches = 0;
+        images = images.Where(image =>
+        {
+            string? reason = RecordFit.CheckPage((TableBTreeLeafPage)image.Page, table.Schema, structure, out int mismatches);
+            if (reason is not null)
+            {
+                rejected.Add((image.WalFrame!.Value, reason));
+                return false;
+            }
+            typeMismatches += mismatches;
+            return true;
+        }).ToList();
+        if (images.Count == 0) return new WalFrameAssignmentResult(0, rejected, typeMismatches);
 
         context.LoadPreviouslyAdded(RecoveryMethodWalFrameAssigned, RecoveryMethodWalPreviousVersionAssigned);
         using (var create = connection.CreateCommand())
@@ -1047,16 +1067,25 @@ public static class ShadowDatabaseBuilder
             record.ExecuteNonQuery();
         }
         transaction.Commit();
-        return inserted;
+        return new WalFrameAssignmentResult(inserted, rejected, typeMismatches);
     }
+
+    /// <summary>What <see cref="InsertAssignedWalFrameRows"/> did: records inserted, frames not
+    /// added because their records don't fit the table (with why), and how many of the added
+    /// frames' record values are of a type the table's columns wouldn't hold.</summary>
+    public sealed record WalFrameAssignmentResult(
+        int Inserted, IReadOnlyList<(int Frame, string Reason)> Rejected, int TypeMismatches);
 
     /// <summary>
     /// The user tables earlier page images can be recovered into — every table with a parseable
-    /// schema except sqlite_* and virtual tables — by name, with their root pages. These are the
-    /// tables <see cref="InsertAssignedWalFrameRows"/> accepts.
+    /// schema except sqlite_* and virtual tables — ordered by name. These are the tables
+    /// <see cref="InsertAssignedWalFrameRows"/> accepts.
     /// </summary>
-    public static IReadOnlyList<string> RecoverableTableNames(SqliteForensicDatabase database) =>
-        ReadRecoverableSchemas(database).Keys.Order(StringComparer.OrdinalIgnoreCase).ToList();
+    public static IReadOnlyList<TableSchema> RecoverableTables(SqliteForensicDatabase database) =>
+        ReadRecoverableSchemas(database)
+            .OrderBy(e => e.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(e => e.Value.Schema)
+            .ToList();
 
     private static Dictionary<string, (TableSchema Schema, uint RootPage)> ReadRecoverableSchemas(SqliteForensicDatabase database)
     {
@@ -1643,11 +1672,11 @@ public static class ShadowDatabaseBuilder
         return candidates.Count == 1 ? candidates[0] : null;
     }
 
-    private static bool CellMatchesSchema(BTreeLeafCell cell, TableSchema schema)
-    {
-        int expected = schema.Columns.Count(c => !c.IsRowIdAlias);
-        return cell.FieldValues.Count == expected;
-    }
+    /// <summary>A record has one field per column — including the rowid alias, whose slot SQLite
+    /// fills with NULL — and fits <see cref="RecordFit"/>'s checks.</summary>
+    private static bool CellMatchesSchema(BTreeLeafCell cell, TableSchema schema) =>
+        cell.HeaderEntries.Count == schema.Columns.Count &&
+        RecordFit.Check(cell, schema, RecordStructure.FromSchema(schema), out _) is null;
 
     private static bool FieldsDiffer(List<SqliteValue?> frameFields, List<SqliteValue?> liveFields)
     {

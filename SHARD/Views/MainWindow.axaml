@@ -1767,7 +1767,8 @@
                                             <ComboBox Grid.Column="0"
                                                       ItemsSource="{Binding WalTab.AssignableTables}"
                                                       SelectedItem="{Binding WalTab.AssignTable}"
-                                                      PlaceholderText="Table…"
+                                                      PlaceholderText="{Binding WalTab.AssignTablePlaceholder}"
+                                                      ToolTip.Tip="Only tables every record in the selected frames fits are listed: no more fields than the table has columns, and NULL where its rowid column is. Values of a type a column wouldn't normally hold are allowed but counted."
                                                       HorizontalAlignment="Stretch"
                                                       FontSize="12" />
                                             <Button Grid.Column="1"

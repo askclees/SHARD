@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using ReactiveUI;
 using SHARD.Core;
 using SHARD.Core.Pages;
+using SHARD.Core.Records;
+using SHARD.Core.Schema;
 using SHARD.Core.WAL;
 
 namespace SHARD.ViewModels;
@@ -50,11 +52,15 @@ public sealed class WalViewModel : ViewModelBase
     public bool   HasUnmatched         => _unmatchedCount > 0;
     public string UnmatchedFilterLabel => $"No table only ({_unmatchedCount})";
 
-    /// <summary>The tables unmatched frames can be added to.</summary>
-    public ObservableCollection<string> AssignableTables { get; } = [];
+    // Every table frames could be added to; AssignableTables narrows it to those the selection fits
+    private IReadOnlyList<TableSchema> _allTables = [];
 
-    private string? _assignTable;
-    public string? AssignTable
+    /// <summary>The tables every record in the selected unmatched frames fits (see
+    /// <see cref="RecordFit"/>): the only ones offered.</summary>
+    public ObservableCollection<AssignableTableViewModel> AssignableTables { get; } = [];
+
+    private AssignableTableViewModel? _assignTable;
+    public AssignableTableViewModel? AssignTable
     {
         get => _assignTable;
         set
@@ -63,6 +69,11 @@ public sealed class WalViewModel : ViewModelBase
             this.RaisePropertyChanged(nameof(CanAssign));
         }
     }
+
+    /// <summary>Shown in the empty table list: why there's nothing to choose.</summary>
+    public string AssignTablePlaceholder => SelectedUnmatchedFrameNumbers.Count == 0
+        ? "Select frames first"
+        : AssignableTables.Count == 0 ? "No table fits these records" : "Table…";
 
     private IReadOnlyList<WalFrameEntryViewModel> _selectedFrames = [];
     /// <summary>The selected frames that are unmatched: the ones "Add records" adds.</summary>
@@ -81,14 +92,38 @@ public sealed class WalViewModel : ViewModelBase
     public void SetSelectedFrames(IReadOnlyList<WalFrameEntryViewModel> frames)
     {
         _selectedFrames = frames;
+        RefreshAssignableTables();
+    }
+
+    /// <summary>Offers only the tables the selected unmatched frames' records all fit, keeping the
+    /// chosen one if it still fits.</summary>
+    private void RefreshAssignableTables()
+    {
+        var pages = _selectedFrames
+            .Where(f => f.IsUnmatched && f.Frame.Page is TableBTreeLeafPage)
+            .Select(f => (TableBTreeLeafPage)f.Frame.Page)
+            .ToList();
+        var fitting = pages.Count == 0
+            ? []
+            : RecordFit.FittingTables(_allTables, pages)
+                .Select(t => new AssignableTableViewModel(t.Schema.TableName, t.TypeMismatches))
+                .ToList();
+
+        string? keep = _assignTable?.Name;
+        AssignableTables.Clear();
+        foreach (var t in fitting) AssignableTables.Add(t);
+        AssignTable = AssignableTables.FirstOrDefault(t => t.Name == keep)
+                   ?? (AssignableTables.Count == 1 ? AssignableTables[0] : null);
+
         this.RaisePropertyChanged(nameof(AssignLabel));
+        this.RaisePropertyChanged(nameof(AssignTablePlaceholder));
         this.RaisePropertyChanged(nameof(CanAssign));
     }
 
     /// <summary>Marks which frames are unmatched and which were assigned to a table by hand, and
     /// the tables they can be assigned to.</summary>
     public void SetMatchState(IReadOnlyCollection<int> unmatchedFrames,
-        IReadOnlyDictionary<int, IReadOnlyList<string>> assignedFrames, IReadOnlyList<string> tables)
+        IReadOnlyDictionary<int, IReadOnlyList<string>> assignedFrames, IReadOnlyList<TableSchema> tables)
     {
         var unmatched = unmatchedFrames.ToHashSet();
         foreach (var frame in Frames)
@@ -97,17 +132,10 @@ public sealed class WalViewModel : ViewModelBase
             frame.AssignedTables = assignedFrames.GetValueOrDefault(frame.FrameIndex) ?? [];
         }
         UnmatchedCount = unmatched.Count;
+        _allTables = tables;
 
-        if (!tables.SequenceEqual(AssignableTables))
-        {
-            var keep = _assignTable;
-            AssignableTables.Clear();
-            foreach (var t in tables) AssignableTables.Add(t);
-            AssignTable = keep is not null && tables.Contains(keep) ? keep : null;
-        }
         if (_showUnmatchedOnly) RefreshVisibleFrames();
-        this.RaisePropertyChanged(nameof(AssignLabel));
-        this.RaisePropertyChanged(nameof(CanAssign));
+        RefreshAssignableTables();
     }
 
     private void RefreshVisibleFrames()
