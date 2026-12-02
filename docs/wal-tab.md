@@ -52,6 +52,20 @@ The `_wal_frame` column says which frame a recovered record came from (NULL when
 
 Select a frame to view its contents on the right.
 
+### Frames not matched to a table
+
+To recover a frame's records, SHARD has to work out which table its page belonged to. It uses the table that owns that page number now, checked against the frame's rowids. That fails when the page number isn't part of any table now, or now belongs to a different table: for example, the page was beyond the end of the database file, or was freed and reused. Such a frame's records aren't recovered automatically.
+
+These frames are marked **NO TABLE**, and the status bar says how many there are. Above the list:
+
+1. Tick **No table only** to list just those frames.
+2. Select the frames whose records belong to one table (Ctrl/Shift-click, or Ctrl+A for all of them). Only unmatched frames in the selection are used.
+3. Choose the table and click **Add records**.
+
+Their records are recovered into `_shard_recovered_<table>` the same way as automatic WAL recovery: rows that are live or already recovered aren't added again. They're tagged `wal_frame_assigned` (or `wal_previous_version_assigned` for an older version of a live row), with the frame in `_wal_frame`, so a report can always tell them from records SHARD attributed itself. Deleted data inside those frames is tagged `wal_frame_assigned` too, since its table is also the analyst's choice.
+
+An assigned frame shows **→ table** instead of **NO TABLE**, even if all its records had already come from another frame. Each assignment is kept in the project's `_shard_wal_frame_assignments` table (frame, table, time and records added), so it's still shown when the project is reopened.
+
 ## Frame detail (centre panel)
 
 ### Page Data tab

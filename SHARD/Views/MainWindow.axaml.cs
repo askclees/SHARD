@@ -682,6 +682,17 @@ public partial class MainWindow : Window
         if (e.Key == Key.Enter) OnJournalGoToOffsetClick(sender, e);
     }
 
+    // ── WAL: unmatched frames ────────────────────────────────────────────────
+
+    private void OnWalFramesSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ListBox list && Vm.WalTab is { } wal)
+            wal.SetSelectedFrames(list.SelectedItems?.OfType<WalFrameEntryViewModel>().ToList() ?? []);
+    }
+
+    private async void OnAddWalFramesToTableClick(object? sender, RoutedEventArgs e) =>
+        await Vm.AddSelectedWalFramesToTableAsync();
+
     // ── Search ───────────────────────────────────────────────────────────────
 
     private void OnSearchBoxKeyDown(object? sender, KeyEventArgs e)
@@ -717,7 +728,9 @@ public partial class MainWindow : Window
         switch (group.Source)
         {
             case Core.Search.SearchSource.Wal when Vm.WalTab is { } wal && group.Index <= wal.Frames.Count:
-                wal.SelectedFrame = wal.Frames[group.Index - 1];
+                var frame = wal.Frames[group.Index - 1];
+                if (!wal.VisibleFrames.Contains(frame)) wal.ShowUnmatchedOnly = false; // the filter hides it
+                wal.SelectedFrame = frame;
                 (tabName, listName, hexName) = ("WalTabItem", "WalFrameList", "WalHexView");
                 break;
             case Core.Search.SearchSource.Journal when Vm.JournalTab is { } journal && group.Index <= journal.Records.Count:

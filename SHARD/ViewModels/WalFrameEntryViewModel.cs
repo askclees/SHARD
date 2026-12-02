@@ -1,9 +1,10 @@
 using Avalonia.Media;
+using ReactiveUI;
 using SHARD.Core.WAL;
 
 namespace SHARD.ViewModels;
 
-public sealed class WalFrameEntryViewModel
+public sealed class WalFrameEntryViewModel : ViewModelBase
 {
     public int      FrameIndex { get; }
     public uint     PageNumber { get; }
@@ -17,6 +18,48 @@ public sealed class WalFrameEntryViewModel
     public string   TableName  { get; }
     public bool     HasTable   { get; }
     public WalFrame Frame      { get; }
+
+    private bool _isUnmatched;
+    /// <summary>A table leaf page WAL recovery couldn't attribute to a table, so its records
+    /// weren't recovered unless assigned by hand.</summary>
+    public bool IsUnmatched
+    {
+        get => _isUnmatched;
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _isUnmatched, value);
+            RaiseMarkerChanged();
+        }
+    }
+
+    private IReadOnlyList<string> _assignedTables = [];
+    /// <summary>The table(s) this frame's records were added to by hand.</summary>
+    public IReadOnlyList<string> AssignedTables
+    {
+        get => _assignedTables;
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _assignedTables, value);
+            RaiseMarkerChanged();
+        }
+    }
+
+    /// <summary>"NO TABLE" for an unmatched frame, "→ messages" once it's been assigned.</summary>
+    public string MatchMarker => _assignedTables.Count > 0
+        ? "→ " + string.Join(", ", _assignedTables)
+        : _isUnmatched ? "NO TABLE" : "";
+    public bool   HasMatchMarker => MatchMarker.Length > 0;
+    public string MatchMarkerTip => _assignedTables.Count > 0
+        ? $"Records added to {string.Join(", ", _assignedTables)} by hand (recovery method wal_frame_assigned)."
+        : "WAL recovery couldn't tell which table this page belonged to, so its records weren't recovered. " +
+          "Select it and use \"Add records\" to add them to a table.";
+
+    private void RaiseMarkerChanged()
+    {
+        this.RaisePropertyChanged(nameof(MatchMarker));
+        this.RaisePropertyChanged(nameof(HasMatchMarker));
+        this.RaisePropertyChanged(nameof(MatchMarkerTip));
+    }
 
     public WalFrameEntryViewModel(WalFrame frame, int index, IReadOnlyDictionary<uint, string> pageTableMap)
     {
