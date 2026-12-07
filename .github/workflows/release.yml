@@ -11,19 +11,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        include:
-          - os: windows-latest
-            rid: win-x64
-            ext: zip
-          - os: ubuntu-latest
-            rid: linux-x64
-            ext: tar.gz
-          - os: macos-latest
-            rid: osx-x64
-            ext: tar.gz
-          - os: macos-latest
-            rid: osx-arm64
-            ext: tar.gz
+        # Pre-release tags (anything with a suffix, e.g. v1.1.0-rc.1) are test builds: they skip
+        # macOS, whose hosted runners can queue long enough to hold up or cancel the whole release.
+        # Release tags (v1.1.0) build every platform. (An exclude can't do this: GitHub applies
+        # exclude before include, and every entry here is an include.)
+        include: >-
+          ${{ fromJSON(contains(github.ref_name, '-') && '[
+          {"os": "windows-latest", "rid": "win-x64",   "ext": "zip"},
+          {"os": "ubuntu-latest",  "rid": "linux-x64", "ext": "tar.gz"}
+          ]' || '[
+          {"os": "windows-latest", "rid": "win-x64",   "ext": "zip"},
+          {"os": "ubuntu-latest",  "rid": "linux-x64", "ext": "tar.gz"},
+          {"os": "macos-latest",   "rid": "osx-x64",   "ext": "tar.gz"},
+          {"os": "macos-latest",   "rid": "osx-arm64", "ext": "tar.gz"}
+          ]') }}
 
     steps:
       - uses: actions/checkout@v4
