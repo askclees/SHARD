@@ -60,10 +60,10 @@ public class WalFrameAssignmentTests : IDisposable
         Assert.True(result.Inserted >= missing.Count);
 
         var after = RecoveredRows(project, "a");
-        // Every deleted row the frames held is now recovered, once, and the assignment adds none of the live rows
+        // Every deleted row the frames held is now recovered, once, and none of the live rows is
         Assert.Superset(unmatchedIds.ToHashSet(), after.Select(r => r.Id).ToHashSet());
         Assert.Equal(after.Count, after.Select(r => r.Id).Distinct().Count());
-        Assert.DoesNotContain(after, r => r.Id <= 100 && r.Method == ShadowDatabaseBuilder.RecoveryMethodWalFrameAssigned);
+        Assert.DoesNotContain(after, r => r.Id <= 100);
         // Rows only the assignment found are tagged as assigned, with their frame
         foreach (long id in missing)
         {

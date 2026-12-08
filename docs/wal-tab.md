@@ -44,7 +44,7 @@ Only committed frames are treated as live data: the shadow database's live table
 
 Every frame is searched for history, including committed frames that a later committed frame replaced. A row inserted and then deleted within the WAL may survive only there. From each frame SHARD recovers into `_shard_recovered_<table>`:
 - records that are no longer live (`wal_frame`), or older versions of rows that are (`wal_previous_version`);
-- deleted data inside the frame's page image: deleted cells, unallocated space and freeblocks (`deleted_cell`, `carving`, `freeblock`).
+- deleted data inside the frame's page image: deleted cells, unallocated space and freeblocks (`deleted_cell`, `carving`, `freeblock`). Copies of rows that are still live are left out (the frame view labels them **copy of live row N**).
 
 Rows the committed frames deleted or changed are also recovered from the database file's own version of the page (`db_file_deleted_in_wal`, `db_file_previous_version`), along with that page's deleted data.
 

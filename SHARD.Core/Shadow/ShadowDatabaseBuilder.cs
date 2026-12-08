@@ -170,8 +170,9 @@ public static class ShadowDatabaseBuilder
                     createRecoveredCommand.ExecuteNonQuery();
                 }
 
-                InsertRows(connection, tableSchema, database.ReadTableRows(row.RootPage.Value));
-                InsertDeletedRows(connection, tableSchema, row.RootPage.Value, database, flags);
+                var liveRows = database.ReadTableRows(row.RootPage.Value).ToList();
+                InsertRows(connection, tableSchema, liveRows);
+                InsertDeletedRows(connection, tableSchema, row.RootPage.Value, database, flags, liveRows);
             }
             catch (Exception ex)
             {
@@ -606,11 +607,23 @@ public static class ShadowDatabaseBuilder
         transaction.Commit();
     }
 
+    /// <summary>
+    /// Recovers the deleted data on the table's own leaf pages, skipping copies of live rows
+    /// (see <see cref="LiveRowIndex"/>).
+    /// </summary>
     private static void InsertDeletedRows(
-        SqliteConnection connection, TableSchema schema, uint rootPage, SqliteForensicDatabase database, RecoveryFlags flags)
+        SqliteConnection connection, TableSchema schema, uint rootPage, SqliteForensicDatabase database, RecoveryFlags flags,
+        IReadOnlyCollection<TableRow> liveRows)
     {
         using var transaction = connection.BeginTransaction();
         string sql = BuildRecoveredInsertSql(schema);
+
+        var live = LiveRowIndex.FromRows(schema, liveRows);
+        void Insert(BTreeLeafCell cell, uint pageNum, string method, int? walFrame, int? journalRecord)
+        {
+            if (live.CopyOf(cell) is not null) return;
+            InsertRecoveredCellInTransaction(connection, transaction, sql, schema, cell, pageNum, method, walFrame, journalRecord);
+        }
 
         bool needsRecordStructure = flags.InTreeCarving || flags.FreeblockCarving;
         var recordStructure = needsRecordStructure ? RecordStructure.FromSchema(schema) : null;
@@ -623,20 +636,20 @@ public static class ShadowDatabaseBuilder
 
             if (flags.DeletedCells)
                 foreach (var cell in tlp.DeletedCells)
-                    InsertRecoveredCellInTransaction(connection, transaction, sql, schema, cell, pageNum, RecoveryMethodDeletedCell, walFrame, journalRecord);
+                    Insert(cell, pageNum, RecoveryMethodDeletedCell, walFrame, journalRecord);
 
             if (flags.InTreeCarving)
             {
                 tlp.CarveDeletedCells(recordStructure!);
                 foreach (var cell in tlp.CarvedCells)
-                    InsertRecoveredCellInTransaction(connection, transaction, sql, schema, cell, pageNum, RecoveryMethodCarving, walFrame, journalRecord);
+                    Insert(cell, pageNum, RecoveryMethodCarving, walFrame, journalRecord);
             }
 
             if (flags.FreeblockCarving)
             {
                 tlp.CarveFreeblockCells(recordStructure!);
                 foreach (var cell in tlp.FreeblockCells)
-                    InsertRecoveredCellInTransaction(connection, transaction, sql, schema, cell, pageNum, RecoveryMethodFreeblock, walFrame, journalRecord);
+                    Insert(cell, pageNum, RecoveryMethodFreeblock, walFrame, journalRecord);
             }
         }
 
@@ -1280,7 +1293,7 @@ public static class ShadowDatabaseBuilder
         public required Dictionary<string, HashSet<long>> LiveRowIds { get; init; }
         public required Dictionary<string, Dictionary<long, List<SqliteValue?>>> LivePayloads { get; init; }
         public required Dictionary<string, HashSet<long>> RecoveredRowIds { get; init; }
-        public required Dictionary<string, HashSet<string>> LiveValueKeys { get; init; }
+        public required Dictionary<string, LiveRowIndex> LiveRows { get; init; }
         public required Dictionary<string, HashSet<string>> RecoveredValueKeys { get; init; }
         public required Dictionary<string, Dictionary<string, List<long>>> PartialCopies { get; init; }
         public required Dictionary<string, HashSet<(long RowId, string Key)>> RecoveredVersions { get; init; }
@@ -1359,14 +1372,14 @@ public static class ShadowDatabaseBuilder
             // every record already recovered, per table.
             // Rowid-less recovered copies (keyed by values) are kept as their shadow rowids, so a complete
             // copy of the same record found later replaces them rather than sitting beside them.
-            var liveValueKeys      = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            var liveRowIndexes     = new Dictionary<string, LiveRowIndex>(StringComparer.OrdinalIgnoreCase);
             var recoveredValueKeys = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             var partialCopies      = new Dictionary<string, Dictionary<string, List<long>>>(StringComparer.OrdinalIgnoreCase);
             var recoveredVersions  = new Dictionary<string, HashSet<(long RowId, string Key)>>(StringComparer.OrdinalIgnoreCase);
             var recordStructures   = new Dictionary<string, RecordStructure>(StringComparer.OrdinalIgnoreCase);
             foreach (var (tableName, (schema, _)) in allSchemas)
             {
-                liveValueKeys[tableName] = livePayloads[tableName].Values.Select(v => ValueKey(schema, v)).ToHashSet();
+                liveRowIndexes[tableName] = new LiveRowIndex(schema, livePayloads[tableName]);
                 (recoveredValueKeys[tableName], partialCopies[tableName], recoveredVersions[tableName]) = GetRecoveredValueKeysFromShadow(connection, schema);
                 if (deletedDataFlags is not null)
                     recordStructures[tableName] = RecordStructure.FromSchema(schema);
@@ -1383,7 +1396,7 @@ public static class ShadowDatabaseBuilder
                 LiveRowIds         = liveRowIds,
                 LivePayloads       = livePayloads,
                 RecoveredRowIds    = recoveredRowIds,
-                LiveValueKeys      = liveValueKeys,
+                LiveRows           = liveRowIndexes,
                 RecoveredValueKeys = recoveredValueKeys,
                 PartialCopies      = partialCopies,
                 RecoveredVersions  = recoveredVersions,
@@ -1485,7 +1498,7 @@ public static class ShadowDatabaseBuilder
                 candidates.AddRange(imagePage.FreeblockCells.Select(c => (c, RecoveryMethodFreeblock)));
             }
 
-            var liveKeys = LiveValueKeys[tableName];
+            var liveRows = LiveRows[tableName];
             var seenKeys = RecoveredValueKeys[tableName];
             foreach (var (cell, technique) in candidates)
             {
@@ -1493,9 +1506,7 @@ public static class ShadowDatabaseBuilder
                 string key = ValueKey(schema, cell.FieldValues);
                 long rowId = cell.RowId.Value;
 
-                // A copy of a live row: by rowid and values when the rowid survives, otherwise by values
-                if (rowId > 0 && knownPayloads.TryGetValue(rowId, out var live) && !FieldsDiffer(cell.FieldValues, live)) continue;
-                if (rowId <= 0 && liveKeys.Contains(key)) continue;
+                if (liveRows.CopyOf(cell, key) is not null) continue;
                 // Already recovered, from this image or an earlier one, or by in-tree recovery —
                 // unless this copy kept its rowid and the earlier ones didn't
                 bool replacesPartial = rowId > 0 && PartialCopies[tableName].ContainsKey(key);
@@ -1678,7 +1689,7 @@ public static class ShadowDatabaseBuilder
         cell.HeaderEntries.Count == schema.Columns.Count &&
         RecordFit.Check(cell, schema, RecordStructure.FromSchema(schema), out _) is null;
 
-    private static bool FieldsDiffer(List<SqliteValue?> frameFields, List<SqliteValue?> liveFields)
+    internal static bool FieldsDiffer(List<SqliteValue?> frameFields, List<SqliteValue?> liveFields)
     {
         if (frameFields.Count != liveFields.Count) return true;
         for (int i = 0; i < frameFields.Count; i++)
