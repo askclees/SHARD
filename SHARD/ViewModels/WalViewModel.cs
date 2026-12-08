@@ -27,7 +27,8 @@ public sealed class WalViewModel : ViewModelBase
     // ── Unmatched frames and assigning them to a table ───────────────────────
 
     private bool _showUnmatchedOnly;
-    /// <summary>Show only table leaf frames WAL recovery couldn't attribute to a table.</summary>
+    /// <summary>Show only table leaf frames WAL recovery couldn't attribute to a table and that
+    /// haven't been added to one by hand yet.</summary>
     public bool ShowUnmatchedOnly
     {
         get => _showUnmatchedOnly;
@@ -131,17 +132,26 @@ public sealed class WalViewModel : ViewModelBase
             frame.IsUnmatched    = unmatched.Contains(frame.FrameIndex);
             frame.AssignedTables = assignedFrames.GetValueOrDefault(frame.FrameIndex) ?? [];
         }
-        UnmatchedCount = unmatched.Count;
+        int waiting = Frames.Count(AwaitsTable);
+        UnmatchedCount = waiting;
         _allTables = tables;
 
-        if (_showUnmatchedOnly) RefreshVisibleFrames();
+        // Frames just added to a table drop out of the filtered list. With none left, the filter
+        // (whose checkbox is then hidden) is turned off rather than left showing an empty list.
+        if (waiting == 0 && _showUnmatchedOnly) ShowUnmatchedOnly = false;
+        else if (_showUnmatchedOnly) RefreshVisibleFrames();
         RefreshAssignableTables();
     }
+
+    /// <summary>A frame recovery can't attribute to a table that hasn't been added to one by hand:
+    /// what the No table filter lists and counts. (An assigned frame stays unmatched, since
+    /// automatic recovery still can't place it, but is marked with its table instead.)</summary>
+    private static bool AwaitsTable(WalFrameEntryViewModel f) => f.IsUnmatched && f.AssignedTables.Count == 0;
 
     private void RefreshVisibleFrames()
     {
         var wanted = Frames
-            .Where(f => !_showUnmatchedOnly || f.IsUnmatched || f.AssignedTables.Count > 0)
+            .Where(f => !_showUnmatchedOnly || AwaitsTable(f))
             .ToList();
         if (wanted.SequenceEqual(VisibleFrames)) return; // keeps the list's selection
 
