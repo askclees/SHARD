@@ -70,7 +70,7 @@ A value of a type the column wouldn't normally hold (e.g. text in an `INTEGER` c
 
 Their records are recovered into `_shard_recovered_<table>` the same way as automatic WAL recovery: rows that are live or already recovered aren't added again. They're tagged `wal_frame_assigned` (or `wal_previous_version_assigned` for an older version of a live row), with the frame in `_wal_frame`, so a report can always tell them from records SHARD attributed itself. Deleted data inside those frames is tagged `wal_frame_assigned` too, since its table is also the analyst's choice.
 
-An assigned frame shows **→ table** instead of **NO TABLE**, even if all its records had already come from another frame. Each assignment is kept in the project's `_shard_wal_frame_assignments` table (frame, table, time and records added), so it's still shown when the project is reopened.
+An assigned frame shows **→ table** instead of **NO TABLE**, even if all its records had already come from another frame, and drops out of the **No table only** list. Once every frame is assigned, the filter turns itself off. Each assignment is kept in the project's `_shard_wal_frame_assignments` table (frame, table, time and records added), so it's still shown when the project is reopened.
 
 ## Frame detail (centre panel)
 
