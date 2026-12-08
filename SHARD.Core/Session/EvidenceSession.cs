@@ -497,6 +497,57 @@ public sealed class EvidenceSession : IDisposable
     }
 
     /// <summary>
+    /// The database <paramref name="wal"/>'s history is recovered against for
+    /// <paramref name="project"/>: the committed state when it's this session's own WAL and the
+    /// project's live tables were built from that state, otherwise the database file.
+    /// </summary>
+    private SqliteForensicDatabase WalRecoverySource(ShadowProject project, WalFile wal) =>
+        ReferenceEquals(wal, Wal) && CommittedDatabase is not null && project.LiveTablesIncludeWal
+            ? CommittedDatabase
+            : Database;
+
+    /// <summary>
+    /// The 1-based numbers of <paramref name="wal"/>'s table-leaf frames that WAL recovery can't
+    /// attribute to a table, so their records aren't recovered — see
+    /// <see cref="ShadowDatabaseBuilder.FindUnmatchedWalFrames"/>.
+    /// </summary>
+    public IReadOnlyList<int> FindUnmatchedWalFrames(ShadowProject project, WalFile wal, RecoveryFlags? flags = null)
+    {
+        using var connection = new SqliteConnection($"Data Source={project.ShadowDatabasePath};Mode=ReadOnly");
+        connection.Open();
+        return ShadowDatabaseBuilder.FindUnmatchedWalFrames(connection, WalRecoverySource(project, wal), wal, flags);
+    }
+
+    /// <summary>The tables <see cref="AddWalFramesToTable"/> can add <paramref name="wal"/>'s frames
+    /// to, before checking which ones the frames' records fit (see <see cref="RecordFit.FittingTables"/>).</summary>
+    public IReadOnlyList<TableSchema> TablesForWalFrames(ShadowProject project, WalFile wal) =>
+        ShadowDatabaseBuilder.RecoverableTables(WalRecoverySource(project, wal));
+
+    /// <summary>The frames whose records were added to a table by hand, and which table(s) — see
+    /// <see cref="ShadowDatabaseBuilder.ReadAssignedWalFrames"/>.</summary>
+    public static IReadOnlyDictionary<int, IReadOnlyList<string>> ReadAssignedWalFrames(ShadowProject project)
+    {
+        using var connection = new SqliteConnection($"Data Source={project.ShadowDatabasePath};Mode=ReadOnly");
+        connection.Open();
+        return ShadowDatabaseBuilder.ReadAssignedWalFrames(connection);
+    }
+
+    /// <summary>
+    /// Recovers the records of <paramref name="frameNumbers"/> (1-based) into
+    /// <paramref name="tableName"/>'s recovered table, as assigned by the analyst — see
+    /// <see cref="ShadowDatabaseBuilder.InsertAssignedWalFrameRows"/>, which also skips frames whose
+    /// records don't fit the table.
+    /// </summary>
+    public ShadowDatabaseBuilder.WalFrameAssignmentResult AddWalFramesToTable(ShadowProject project, WalFile wal, IEnumerable<int> frameNumbers,
+        string tableName, RecoveryFlags? flags = null)
+    {
+        using var connection = new SqliteConnection($"Data Source={project.ShadowDatabasePath}");
+        connection.Open();
+        return ShadowDatabaseBuilder.InsertAssignedWalFrameRows(
+            connection, WalRecoverySource(project, wal), wal, frameNumbers, tableName, flags);
+    }
+
+    /// <summary>
     /// WAL history into a shadow built from <paramref name="source"/>: when that's the committed
     /// state, first the database file's versions of pages the WAL replaced (rows the WAL deleted or
     /// changed), then every frame SQLite ignores. Both skip rows already recovered.

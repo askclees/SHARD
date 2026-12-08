@@ -1743,6 +1743,67 @@ public sealed class MainWindowViewModel : ViewModelBase
         if (result.RecoveryError is not null)
             StatusText += $"  ·  WAL deleted recovery failed: {result.RecoveryError}";
         await UpdateRowStatesAsync();
+        await RefreshWalMatchStateAsync(reportUnmatched: true);
+    }
+
+    /// <summary>Marks the WAL tab's frames that recovery couldn't attribute to a table, and those
+    /// already added to one by hand.</summary>
+    private async Task RefreshWalMatchStateAsync(bool reportUnmatched = false)
+    {
+        if (Project is null || WalTab is null || _session is null) return;
+        var (session, project, walTab) = (_session, Project, WalTab);
+        try
+        {
+            var (unmatched, assigned, tables) = await InBackground(() => (
+                session.FindUnmatchedWalFrames(project, walTab.WalFile),
+                EvidenceSession.ReadAssignedWalFrames(project),
+                session.TablesForWalFrames(project, walTab.WalFile)));
+            walTab.SetMatchState(unmatched, assigned, tables);
+            int waiting = unmatched.Count(f => !assigned.ContainsKey(f));
+            if (reportUnmatched && waiting > 0)
+                StatusText += $"  ·  WAL: {waiting} leaf frame{(waiting == 1 ? "" : "s")} not matched to a table (WAL tab → No table only)";
+        }
+        catch (Exception ex)
+        {
+            StatusText += $"  ·  WAL: couldn't check frames against tables: {ex.Message}";
+        }
+    }
+
+    /// <summary>Adds the records of the WAL tab's selected unmatched frames to the chosen table.</summary>
+    public async Task AddSelectedWalFramesToTableAsync()
+    {
+        if (Project is null || WalTab is null || _session is null || IsLoading) return;
+        var (session, project, walTab) = (_session, Project, WalTab);
+        var frames = walTab.SelectedUnmatchedFrameNumbers;
+        if (walTab.AssignTable?.Name is not { } table || frames.Count == 0) return;
+
+        BeginBusy();
+        try
+        {
+            Report($"Adding records from {frames.Count} WAL frame{(frames.Count == 1 ? "" : "s")} to {table}…");
+            var result = await InBackground(() => session.AddWalFramesToTable(project, walTab.WalFile, frames, table));
+            var added = frames.Except(result.Rejected.Select(r => r.Frame)).ToList();
+            int inserted = result.Inserted;
+            var status = new List<string>();
+            if (added.Count > 0)
+                status.Add($"{inserted} record{(inserted == 1 ? "" : "s")} added to {table} from WAL frame{(added.Count == 1 ? "" : "s")} " +
+                           string.Join(", ", added) + (inserted == 0 ? " (all were already live or recovered)" : ""));
+            if (result.TypeMismatches > 0)
+                status.Add($"{result.TypeMismatches} value{(result.TypeMismatches == 1 ? "" : "s")} of a type {table}'s columns wouldn't hold");
+            foreach (var (frame, reason) in result.Rejected)
+                status.Add($"frame {frame} not added: {reason}");
+            StatusText = string.Join("  ·  ", status);
+            await RefreshWalMatchStateAsync();
+            await UpdateRowStatesAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Couldn't add the WAL frames' records to {table}: {ex.Message}";
+        }
+        finally
+        {
+            EndBusy();
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────

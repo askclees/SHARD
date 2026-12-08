@@ -1744,13 +1744,49 @@
                             </Expander>
 
                             <!-- Main area: frame list | tabbed detail | hex -->
-                            <Grid Grid.Row="1" ColumnDefinitions="240,4,*">
+                            <Grid Grid.Row="1" ColumnDefinitions="300,4,*">
 
                                 <!-- Frame list -->
-                                <ListBox Grid.Column="0"
-                                         x:Name="WalFrameList"
-                                         ItemsSource="{Binding WalTab.Frames}"
-                                         SelectedItem="{Binding WalTab.SelectedFrame}">
+                                <DockPanel Grid.Column="0">
+                                <!-- Frames recovery couldn't match to a table: filter, and add their records to one -->
+                                <Border DockPanel.Dock="Top"
+                                        IsVisible="{Binding WalTab.HasUnmatched}"
+                                        Padding="8,6"
+                                        BorderThickness="0,0,0,1"
+                                        BorderBrush="#40808080">
+                                    <StackPanel Spacing="6">
+                                        <CheckBox Content="{Binding WalTab.UnmatchedFilterLabel}"
+                                                  IsChecked="{Binding WalTab.ShowUnmatchedOnly}"
+                                                  FontSize="12"
+                                                  ToolTip.Tip="Show only table leaf frames WAL recovery couldn't match to a table (and any already added to one by hand). Their records aren't recovered until you add them to a table." />
+                                        <TextBlock Text="{Binding WalTab.AssignLabel}"
+                                                   TextWrapping="Wrap"
+                                                   FontSize="11"
+                                                   Opacity="0.7" />
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <ComboBox Grid.Column="0"
+                                                      ItemsSource="{Binding WalTab.AssignableTables}"
+                                                      SelectedItem="{Binding WalTab.AssignTable}"
+                                                      PlaceholderText="{Binding WalTab.AssignTablePlaceholder}"
+                                                      ToolTip.Tip="Only tables every record in the selected frames fits are listed: no more fields than the table has columns, and NULL where its rowid column is. Values of a type a column wouldn't normally hold are allowed but counted."
+                                                      HorizontalAlignment="Stretch"
+                                                      FontSize="12" />
+                                            <Button Grid.Column="1"
+                                                    Content="Add records"
+                                                    IsEnabled="{Binding WalTab.CanAssign}"
+                                                    Click="OnAddWalFramesToTableClick"
+                                                    ToolTip.Tip="Recover the selected unmatched frames' records into this table. They're recorded as wal_frame_assigned, so the manual attribution stays visible."
+                                                    Margin="6,0,0,0"
+                                                    Padding="10,4"
+                                                    FontSize="12" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                                <ListBox x:Name="WalFrameList"
+                                         ItemsSource="{Binding WalTab.VisibleFrames}"
+                                         SelectedItem="{Binding WalTab.SelectedFrame}"
+                                         SelectionMode="Multiple"
+                                         SelectionChanged="OnWalFramesSelectionChanged">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate x:DataType="vm:WalFrameEntryViewModel">
                                             <Grid ColumnDefinitions="5,36,44,Auto,*,Auto" Height="26"
@@ -1799,11 +1835,18 @@
                                                                ToolTip.Tip="{Binding StatusTip}"
                                                                FontSize="10"
                                                                FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding MatchMarker}"
+                                                               IsVisible="{Binding HasMatchMarker}"
+                                                               ToolTip.Tip="{Binding MatchMarkerTip}"
+                                                               Foreground="#E0A040"
+                                                               FontSize="10"
+                                                               FontWeight="SemiBold" />
                                                 </StackPanel>
                                             </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                 </ListBox>
+                                </DockPanel>
 
                                 <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
 
