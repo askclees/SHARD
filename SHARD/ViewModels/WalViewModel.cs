@@ -151,6 +151,10 @@ public sealed class WalViewModel : ViewModelBase
         if (selected is not null && VisibleFrames.Contains(selected)) SelectedFrame = selected;
     }
 
+    /// <summary>For a page and its table: which of its deleted cells and carved records are copies
+    /// of a live row, to label in the page view (see <see cref="PageViewModel"/>).</summary>
+    public Func<SqlitePage, string?, Func<BTreeLeafCell, long?>?>? CopyOfLiveRowFor { get; init; }
+
     private WalFrameEntryViewModel? _selectedFrame;
     public WalFrameEntryViewModel? SelectedFrame
     {
@@ -158,7 +162,9 @@ public sealed class WalViewModel : ViewModelBase
         set
         {
             this.RaiseAndSetIfChanged(ref _selectedFrame, value);
-            SelectedFrameDetail     = value is not null ? new PageViewModel(value.Frame.Page) : null;
+            SelectedFrameDetail     = value is not null
+                ? new PageViewModel(value.Frame.Page, copyOfLiveRow: CopyOfLiveRowFor?.Invoke(value.Frame.Page, value.TableName))
+                : null;
             SelectedFrameComparison = value is not null ? BuildComparison(value.Frame, _walFile.Frames.IndexOf(value.Frame)) : null;
             RefreshTransactionView();
         }

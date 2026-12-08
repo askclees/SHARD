@@ -14,9 +14,9 @@ public sealed class RemovableCellSectionViewModel
     public int ByteOffset    => _inner.ByteOffset;
     public ICommand RemoveCommand { get; }
 
-    public RemovableCellSectionViewModel(BTreeLeafCell cell, int index, int byteOffset, Action onRemove)
+    public RemovableCellSectionViewModel(BTreeLeafCell cell, int index, int byteOffset, Action onRemove, long? copyOfLiveRow = null)
     {
-        _inner        = new CellSectionViewModel(cell, index, byteOffset);
+        _inner        = new CellSectionViewModel(cell, index, byteOffset, copyOfLiveRow);
         RemoveCommand = ReactiveCommand.Create(onRemove);
     }
 }

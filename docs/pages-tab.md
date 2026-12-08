@@ -91,6 +91,8 @@ Cells decoded from residual pointer values found in the unallocated gap after th
 
 Expanding an entry scrolls the hex view to the candidate cell's location.
 
+A cell labelled **copy of live row N** holds the same rowid and values as live row N. These are left behind when SQLite moves a row to another page, for example when it rebalances the table after a delete. A copy like this isn't a deleted record, so recovery doesn't add it to the recovered rows. A copy that has no rowid (carved) is matched by its values alone. Carved records on the **Recovered** tab are labelled the same way. The WAL and Journal tabs label the deleted cells in their page images too.
+
 ### Unallocated Regions
 
 The gap between the end of the cell pointer array and the start of the cell content area, plus any gaps between live cells. Each region shows its offset, total size, and the number of non-zero bytes it contains — useful for identifying areas that may hold remnants of deleted data. **Unexplained** shows how many of those bytes are still unexplained after recovery (see [Page Information](#page-information)).

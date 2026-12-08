@@ -497,6 +497,16 @@ public sealed class EvidenceSession : IDisposable
     }
 
     /// <summary>
+    /// The database whose rows <paramref name="project"/>'s live tables hold: the committed state
+    /// when they were built from it (see <see cref="ShadowSource"/>), otherwise the file.
+    /// </summary>
+    public SqliteForensicDatabase LiveTablesSource(ShadowProject? project) =>
+        CommittedDatabase is { } committed && project is not null &&
+        (committed.IncludesWal ? project.LiveTablesIncludeWal : project.LiveTablesIncludeJournal)
+            ? committed
+            : Database;
+
+    /// <summary>
     /// The database <paramref name="wal"/>'s history is recovered against for
     /// <paramref name="project"/>: the committed state when it's this session's own WAL and the
     /// project's live tables were built from that state, otherwise the database file.

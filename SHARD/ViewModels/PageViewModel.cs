@@ -120,11 +120,19 @@ public sealed class PageViewModel : ViewModelBase
         }
     }
 
+    /// <summary>For a deleted cell or carved record, the rowid of the live row it is a copy of, if
+    /// any; null when the page's table isn't known.</summary>
+    private readonly Func<BTreeLeafCell, long?>? _copyOfLiveRow;
+
     /// <param name="wholePageResidual">For a page no B-tree claims: counts the whole page's
     /// unexplained bytes, which the summary then shows instead of the unallocated-space count.</param>
-    public PageViewModel(SqlitePage page, int reservedBytes = 0, Func<ResidualCount>? wholePageResidual = null)
+    /// <param name="copyOfLiveRow">For a page of a known table: which of its deleted cells and carved
+    /// records are copies of a live row (labelled, as recovery leaves them out).</param>
+    public PageViewModel(SqlitePage page, int reservedBytes = 0, Func<ResidualCount>? wholePageResidual = null,
+        Func<BTreeLeafCell, long?>? copyOfLiveRow = null)
     {
         Page = page;
+        _copyOfLiveRow = copyOfLiveRow;
         _wholePageResidual = wholePageResidual;
         _reservedBytes = page is TableBTreeLeafPage leaf ? leaf.ReservedBytes : reservedBytes;
 
@@ -155,7 +163,8 @@ public sealed class PageViewModel : ViewModelBase
 
             var deletedSections = new List<CellSectionViewModel>(tlp.DeletedCells.Count);
             for (int i = 0; i < tlp.DeletedCells.Count; i++)
-                deletedSections.Add(new CellSectionViewModel(tlp.DeletedCells[i], i, tlp.DeletedCells[i].PageOffset));
+                deletedSections.Add(new CellSectionViewModel(tlp.DeletedCells[i], i, tlp.DeletedCells[i].PageOffset,
+                    _copyOfLiveRow?.Invoke(tlp.DeletedCells[i])));
             DeletedCellSections = deletedSections;
 
             var fbSections = new List<FreeBlockSectionViewModel>(tlp.FreeBlocks.Count);
@@ -214,7 +223,7 @@ public sealed class PageViewModel : ViewModelBase
                 tlp.CarvedCells.Remove(cell);
                 CarvedCellSections.Remove(vm!);
                 RefreshHighlights();
-            });
+            }, _copyOfLiveRow?.Invoke(cell));
             CarvedCellSections.Add(vm);
         }
 
@@ -227,7 +236,7 @@ public sealed class PageViewModel : ViewModelBase
                 tlp.FreeblockCells.Remove(cell);
                 FreeblockCellSections.Remove(vm!);
                 RefreshHighlights();
-            });
+            }, _copyOfLiveRow?.Invoke(cell));
             FreeblockCellSections.Add(vm);
         }
 
