@@ -230,37 +230,8 @@ public sealed class QueryViewModel : ViewModelBase
     private static string QuoteIdentifier(string name) => $"\"{name.Replace("\"", "\"\"")}\"";
 
     /// <summary>
-    /// Builds the regex that matches "FROM &lt;table&gt;" for either a quoted or bare
-    /// reference to <paramref name="tableName"/>, as it would appear in user-typed SQL.
-    /// </summary>
-    private static string BuildFromMatchPattern(string tableName) =>
-        @"\bFROM\s+(" + Regex.Escape($"\"{tableName}\"") + "|" + Regex.Escape(tableName) + @"\b)";
-
-    /// <summary>
-    /// Finds the first *live* user table (never an internal <c>_shard_*</c> table — those
-    /// are already scope-specific, so they're not candidates for further substitution)
-    /// referenced after FROM in <see cref="QueryText"/>, quoted or bare.
-    /// </summary>
-    private string? FindMatchedLiveTableName()
-    {
-        foreach (var t in TableNames)
-        {
-            if (t.ActualName.StartsWith(ShadowDatabaseBuilder.InternalTablePrefix, StringComparison.OrdinalIgnoreCase))
-                continue;
-            if (Regex.IsMatch(QueryText, BuildFromMatchPattern(t.ActualName), RegexOptions.IgnoreCase))
-                return t.ActualName;
-        }
-        return null;
-    }
-
-    /// <summary>
-    /// Rewrites the user's SQL to match <see cref="SelectedRecordScope"/>: unchanged for
-    /// <see cref="RecordScope.Live"/>; its FROM table swapped for the matching
-    /// <c>_shard_recovered_*</c> table for <see cref="RecordScope.Recovered"/> (preserving
-    /// any WHERE/ORDER BY/etc. as-is); or wrapped in a CTE and UNIONed with the recovered
-    /// table, tagged with an <c>_is_recovered</c> column, for
-    /// <see cref="RecordScope.LiveAndRecovered"/>. Returns the original SQL unchanged if no
-    /// known live table is detected.
+    /// The user's SQL scoped to <see cref="SelectedRecordScope"/> (see <see cref="ScopedQuery"/>),
+    /// then filtered to the chosen row state, if any.
     /// </summary>
     private string BuildRuntimeSql()
     {
@@ -275,45 +246,21 @@ public sealed class QueryViewModel : ViewModelBase
 
     private string BuildScopedSql()
     {
-        if (_recordScope == RecordScope.Live) return QueryText;
-
-        string? matched = FindMatchedLiveTableName();
-        if (matched is null) return QueryText;
-
-        string recovered = ShadowDatabaseBuilder.RecoveredTablePrefix + matched;
-
-        if (_recordScope == RecordScope.Recovered)
+        var scope = _recordScope switch
         {
-            return Regex.Replace(
-                QueryText, BuildFromMatchPattern(matched), "FROM " + QuoteIdentifier(recovered),
-                RegexOptions.IgnoreCase);
-        }
+            RecordScope.Recovered        => QueryScope.Recovered,
+            RecordScope.LiveAndRecovered => QueryScope.LiveAndRecovered,
+            _                            => QueryScope.Live,
+        };
+        if (scope == QueryScope.Live) return QueryText;
 
-        // LiveAndRecovered — use the recovered table's actual column list on both sides of the
-        // UNION so the column counts always match, even when the live shadow table has extra
-        // columns that an older project's recovered table doesn't (e.g. _overflow_page).
-        var cols = GetTableColumns(recovered);
-        if (cols.Count == 0) return QueryText;
-
-        // The recovered table has columns the live table doesn't (_recovery_method, _wal_frame, _journal_record).
-        // Substitute NULL for each on the live side so the UNION column counts match and the
-        // live SELECT doesn't fail with "no such column".
-        var liveCols = GetTableColumns(matched).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        string colList     = string.Join(", ", cols.Select(QuoteIdentifier));
-        string liveColList = string.Join(", ", cols.Select(c =>
-            liveCols.Contains(c)
-                ? QuoteIdentifier(c)
-                : $"NULL AS {QuoteIdentifier(c)}"));
-
-        // A trailing ';' would end the statement inside the CTE's parentheses
-        string query = QueryText.Trim().TrimEnd(';').TrimEnd();
-        return $"WITH _shard_q AS ({query})\n" +
-               $"SELECT {liveColList}, 0 AS _is_recovered FROM _shard_q\n" +
-               $"UNION ALL\n" +
-               $"SELECT {colList}, 1 AS _is_recovered FROM {QuoteIdentifier(recovered)}";
+        // Live tables only: internal _shard_* tables already hold one kind of row
+        var liveTables = TableNames.Select(t => t.ActualName)
+            .Where(n => !n.StartsWith(ShadowDatabaseBuilder.InternalTablePrefix, StringComparison.OrdinalIgnoreCase));
+        return ScopedQuery.Build(QueryText, scope, ScopedQuery.ReferencedTables(QueryText, liveTables), GetTableColumns);
     }
 
-    private List<string> GetTableColumns(string tableName)
+    private IReadOnlyList<string> GetTableColumns(string tableName)
     {
         if (_shadowDbPath is null) return [];
         try

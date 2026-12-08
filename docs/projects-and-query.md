@@ -47,11 +47,16 @@ The left panel lists all user tables in the shadow database (internal `_shard_*`
 
 Type any SQL into the query box and press **Ctrl+Enter** or click **Run**. Standard SQLite syntax is supported. The shadow database is read-write, so `INSERT`, `UPDATE`, and `DELETE` are possible, though modifying shadow data is not recommended for evidential integrity.
 
-### Include recovered records
+### Live, recovered, or both
 
-Checking **Include recovered records** silently modifies the executed query to `UNION ALL` results from the corresponding `_shard_recovered_<table>` table. A `_is_recovered` column is added to the result set (0 = live record, 1 = recovered). The query text in the editor is not changed.
+The **Live only**, **Recovered only** and **Live + Recovered** options choose which of a table's rows a query runs against. The query text in the editor isn't changed. Instead, each table the query reads (after `FROM` or `JOIN`) is replaced while it runs by a table of the same name that holds the chosen rows:
 
-This only applies when the query references a known table name. If no matching recovered table exists, the query runs unchanged.
+- **Recovered only**: the rows of `_shard_recovered_<table>`.
+- **Live + Recovered**: the live rows followed by the recovered rows, with every column of either table (NULL where one table lacks a column, e.g. `_recovery_method` for live rows). An `_is_recovered` column is added: 0 for a live row, 1 for a recovered one.
+
+Your query then runs unchanged, so its WHERE clause, computed columns (e.g. `datetime(date_sent, 'unixepoch') AS sent`), joins, aliases, grouping and ordering apply to live and recovered rows alike. `SELECT *` includes `_is_recovered`. A query that lists its columns must add `_is_recovered` to see which rows were recovered.
+
+A query that reads several tables (e.g. a join) gets every one of them scoped the same way. A table with no recovered table is left as it is, and so is anything other than a `SELECT` (or `WITH … SELECT`). Because the replacement isn't a real table, `rowid` can't be selected with recovered rows in scope: select the table's own columns instead.
 
 ### Row states
 
