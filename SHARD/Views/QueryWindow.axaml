@@ -84,7 +84,7 @@
                                  Content="Live + Recovered"
                                  IsChecked="{Binding IsLiveAndRecovered}"
                                  FontSize="11"
-                                 ToolTip.Tip="Union both, tagged with an _is_recovered column." />
+                                 ToolTip.Tip="Run the query on live and recovered rows together; SELECT * adds an _is_recovered column (0 live, 1 recovered)." />
                     <TextBlock Text="Row state:" FontSize="11" VerticalAlignment="Center" Margin="12,0,0,0" Opacity="0.7" />
                     <ComboBox ItemsSource="{Binding RowStateFilters}"
                               SelectedItem="{Binding SelectedRowStateFilter}"
