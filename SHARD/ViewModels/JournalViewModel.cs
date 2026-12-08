@@ -4,6 +4,7 @@ using SHARD.Core;
 using SHARD.Core.Enums;
 using SHARD.Core.Journal;
 using SHARD.Core.Pages;
+using SHARD.Core.Records;
 
 namespace SHARD.ViewModels;
 
@@ -20,6 +21,10 @@ public sealed class JournalViewModel : ViewModelBase
     public ObservableCollection<InfoRow>                     HeaderRows { get; } = [];
     public ObservableCollection<JournalRecordEntryViewModel> Records    { get; } = [];
 
+    /// <summary>For a page and its table: which of its deleted cells and carved records are copies
+    /// of a live row, to label in the page view (see <see cref="PageViewModel"/>).</summary>
+    public Func<SqlitePage, string?, Func<BTreeLeafCell, long?>?>? CopyOfLiveRowFor { get; init; }
+
     private JournalRecordEntryViewModel? _selectedRecord;
     public JournalRecordEntryViewModel? SelectedRecord
     {
@@ -27,7 +32,9 @@ public sealed class JournalViewModel : ViewModelBase
         set
         {
             this.RaiseAndSetIfChanged(ref _selectedRecord, value);
-            SelectedRecordDetail     = value is not null ? new PageViewModel(value.Record.Page) : null;
+            SelectedRecordDetail     = value is not null
+                ? new PageViewModel(value.Record.Page, copyOfLiveRow: CopyOfLiveRowFor?.Invoke(value.Record.Page, value.TableName))
+                : null;
             SelectedRecordComparison = value is not null ? BuildComparison(value.Record) : null;
             SelectedRecordRows       = value is not null ? BuildRecordRows(value) : [];
         }

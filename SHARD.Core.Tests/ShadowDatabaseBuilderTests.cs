@@ -435,4 +435,66 @@ public class ShadowDatabaseBuilderTests
             if (File.Exists(shadowPath))   File.Delete(shadowPath);
         }
     }
+
+    [Fact]
+    public void Create_SkipsLeftoverCopiesOfLiveRows()
+    {
+        // Deleting rows makes SQLite rebalance the tree, moving live cells off some pages; the bytes
+        // it moved stay behind in those pages' free space and parse as deleted cells. They're copies
+        // of rows that still exist, not deleted records, so recovery must not report them.
+        string evidencePath = Path.Combine(Path.GetTempPath(), $"shard_evidence_{Guid.NewGuid():N}.db");
+        string shadowPath   = Path.Combine(Path.GetTempPath(), $"shard_shadow_{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var setup = new SqliteConnection($"Data Source={evidencePath};Pooling=False"))
+            {
+                setup.Open();
+                using var cmd = setup.CreateCommand();
+                cmd.CommandText = """
+                    PRAGMA page_size = 1024;
+                    CREATE TABLE a (id INTEGER PRIMARY KEY, v TEXT);
+                    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+                    INSERT INTO a SELECT i, 'a-' || i || printf('%.*c', 60, ' ') FROM n;
+                    DELETE FROM a WHERE id > 100;
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+
+            using (var db = SqliteForensicDatabase.Open(evidencePath))
+            {
+                // The fixture does leave such copies: deleted cells with the rowid of a live row
+                var live = db.ReadTableRows(2).Select(r => r.RowId).ToHashSet();
+                var leftovers = db.GetTreePageNumbers(2)
+                    .Select(db.ReadPage).OfType<SHARD.Core.Pages.TableBTreeLeafPage>()
+                    .SelectMany(p => p.DeletedCells).Where(c => live.Contains(c.RowId.Value)).ToList();
+                Assert.NotEmpty(leftovers);
+                // which is how the page view labels them
+                var index = LiveRowIndex.FromRows(db.GetTableSchema("a")!, db.ReadTableRows(2));
+                Assert.All(leftovers, c => Assert.Equal(c.RowId.Value, index.CopyOf(c)));
+                var deleted = db.GetTreePageNumbers(2)
+                    .Select(db.ReadPage).OfType<SHARD.Core.Pages.TableBTreeLeafPage>()
+                    .SelectMany(p => p.DeletedCells).Where(c => c.RowId.Value > 100);
+                Assert.All(deleted, c => Assert.Null(index.CopyOf(c)));
+
+                ShadowDatabaseBuilder.Create(shadowPath, db);
+            }
+
+            using var shadow = new SqliteConnection($"Data Source={shadowPath};Pooling=False");
+            shadow.Open();
+            using var query = shadow.CreateCommand();
+            query.CommandText = $"""
+                SELECT count(*) FROM "{ShadowDatabaseBuilder.RecoveredTablePrefix}a" r JOIN a USING (id) WHERE r.v IS a.v
+                """;
+            Assert.Equal(0L, (long)query.ExecuteScalar()!);
+            // Only the deleted rows are recovered
+            query.CommandText = $"""SELECT min(id) FROM "{ShadowDatabaseBuilder.RecoveredTablePrefix}a" WHERE id > 0""";
+            Assert.True((long)query.ExecuteScalar()! > 100);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(evidencePath)) File.Delete(evidencePath);
+            if (File.Exists(shadowPath))   File.Delete(shadowPath);
+        }
+    }
 }

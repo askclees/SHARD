@@ -38,6 +38,13 @@ public static class ShadowDatabaseBuilder
     public const string RecoveryMethodManual             = "manual";
     public const string RecoveryMethodWalFrame           = "wal_frame";
     public const string RecoveryMethodWalPreviousVersion = "wal_previous_version";
+    /// <summary>A record from a WAL frame the analyst assigned to its table (see
+    /// <see cref="InsertAssignedWalFrameRows"/>) because SHARD couldn't tell which table the frame's
+    /// page belonged to. Covers all of the frame's records, including its deleted data, except older
+    /// versions of live rows (<see cref="RecoveryMethodWalPreviousVersionAssigned"/>).</summary>
+    public const string RecoveryMethodWalFrameAssigned           = "wal_frame_assigned";
+    /// <summary>An earlier version of a live row, from a WAL frame the analyst assigned to its table.</summary>
+    public const string RecoveryMethodWalPreviousVersionAssigned = "wal_previous_version_assigned";
     /// <summary>A record live in the database file whose page a committed WAL transaction rewrote
     /// without it: deleted by the WAL, though not yet checkpointed into the file.</summary>
     public const string RecoveryMethodDbFileDeletedInWal     = "db_file_deleted_in_wal";
@@ -67,6 +74,10 @@ public static class ShadowDatabaseBuilder
     public  const string EvidenceTableName = InternalTablePrefix + "evidence";
     /// <summary>Key/value facts about how this shadow database was built.</summary>
     public  const string InfoTableName     = InternalTablePrefix + "info";
+    /// <summary>One row per WAL frame the analyst assigned to a table (see
+    /// <see cref="InsertAssignedWalFrameRows"/>): the decision itself, kept even when the frame
+    /// added no new records because they were already recovered from another frame.</summary>
+    public  const string WalFrameAssignmentsTableName = InternalTablePrefix + "wal_frame_assignments";
 
     /// <summary><see cref="InfoTableName"/> key: what the live tables were built from — one of
     /// <see cref="LiveSourceDatabaseFile"/>, <see cref="LiveSourceCommittedWal"/> or
@@ -159,8 +170,9 @@ public static class ShadowDatabaseBuilder
                     createRecoveredCommand.ExecuteNonQuery();
                 }
 
-                InsertRows(connection, tableSchema, database.ReadTableRows(row.RootPage.Value));
-                InsertDeletedRows(connection, tableSchema, row.RootPage.Value, database, flags);
+                var liveRows = database.ReadTableRows(row.RootPage.Value).ToList();
+                InsertRows(connection, tableSchema, liveRows);
+                InsertDeletedRows(connection, tableSchema, row.RootPage.Value, database, flags, liveRows);
             }
             catch (Exception ex)
             {
@@ -595,11 +607,23 @@ public static class ShadowDatabaseBuilder
         transaction.Commit();
     }
 
+    /// <summary>
+    /// Recovers the deleted data on the table's own leaf pages, skipping copies of live rows
+    /// (see <see cref="LiveRowIndex"/>).
+    /// </summary>
     private static void InsertDeletedRows(
-        SqliteConnection connection, TableSchema schema, uint rootPage, SqliteForensicDatabase database, RecoveryFlags flags)
+        SqliteConnection connection, TableSchema schema, uint rootPage, SqliteForensicDatabase database, RecoveryFlags flags,
+        IReadOnlyCollection<TableRow> liveRows)
     {
         using var transaction = connection.BeginTransaction();
         string sql = BuildRecoveredInsertSql(schema);
+
+        var live = LiveRowIndex.FromRows(schema, liveRows);
+        void Insert(BTreeLeafCell cell, uint pageNum, string method, int? walFrame, int? journalRecord)
+        {
+            if (live.CopyOf(cell) is not null) return;
+            InsertRecoveredCellInTransaction(connection, transaction, sql, schema, cell, pageNum, method, walFrame, journalRecord);
+        }
 
         bool needsRecordStructure = flags.InTreeCarving || flags.FreeblockCarving;
         var recordStructure = needsRecordStructure ? RecordStructure.FromSchema(schema) : null;
@@ -612,20 +636,20 @@ public static class ShadowDatabaseBuilder
 
             if (flags.DeletedCells)
                 foreach (var cell in tlp.DeletedCells)
-                    InsertRecoveredCellInTransaction(connection, transaction, sql, schema, cell, pageNum, RecoveryMethodDeletedCell, walFrame, journalRecord);
+                    Insert(cell, pageNum, RecoveryMethodDeletedCell, walFrame, journalRecord);
 
             if (flags.InTreeCarving)
             {
                 tlp.CarveDeletedCells(recordStructure!);
                 foreach (var cell in tlp.CarvedCells)
-                    InsertRecoveredCellInTransaction(connection, transaction, sql, schema, cell, pageNum, RecoveryMethodCarving, walFrame, journalRecord);
+                    Insert(cell, pageNum, RecoveryMethodCarving, walFrame, journalRecord);
             }
 
             if (flags.FreeblockCarving)
             {
                 tlp.CarveFreeblockCells(recordStructure!);
                 foreach (var cell in tlp.FreeblockCells)
-                    InsertRecoveredCellInTransaction(connection, transaction, sql, schema, cell, pageNum, RecoveryMethodFreeblock, walFrame, journalRecord);
+                    Insert(cell, pageNum, RecoveryMethodFreeblock, walFrame, journalRecord);
             }
         }
 
@@ -939,21 +963,196 @@ public static class ShadowDatabaseBuilder
         WalFile wal,
         RecoveryFlags? flags = null)
     {
-        var pageImages = wal.Frames
-            .Select((f, i) => new PageImage(f.Header.PageNumber, f.Page, i + 1, null));
-
         // Rows on each page's latest committed frame are live as far as SQLite is concerned, even
         // though they aren't in the database file yet — without this, an ignored frame that also
         // carries such a row (every page image carries all of its rows) would report it as deleted.
-        var committedPages = wal.CommittedFrames
+        return InsertHistoricalPageRows(connection, database, WalLeafImages(wal),
+            RecoveryMethodWalFrame, RecoveryMethodWalPreviousVersion, WalCommittedPages(wal),
+            flags ?? RecoveryFlags.Default);
+    }
+
+    /// <summary>
+    /// The 1-based numbers of the WAL frames holding a table leaf page that
+    /// <see cref="InsertWalDeletedRows"/> can't attribute to a table, so none of their records are
+    /// recovered: typically a page number no table's B-tree uses in <paramref name="database"/>
+    /// (e.g. the page was freed, or reused by another table) whose rowids don't identify one table.
+    /// Pages of sqlite_master itself aren't included, nor is anything when the database has no
+    /// user tables to assign frames to. Such frames can be assigned to a table by hand with <see cref="InsertAssignedWalFrameRows"/>.
+    /// Reads <paramref name="connection"/>'s shadow database but doesn't change it.
+    /// </summary>
+    public static IReadOnlyList<int> FindUnmatchedWalFrames(
+        SqliteConnection connection,
+        SqliteForensicDatabase database,
+        WalFile wal,
+        RecoveryFlags? flags = null)
+    {
+        var images = WalLeafImages(wal).ToList();
+        if (images.Count == 0) return [];
+
+        var context = HistoryContext.Build(connection, database, WalCommittedPages(wal),
+            flags ?? RecoveryFlags.Default, createRecoveredTables: false);
+        if (context is null) return [];
+
+        // sqlite_master's own pages hold the schema, not user records, and recovery doesn't attribute them
+        return images
+            .Where(i => i.PageNumber != 1 &&
+                        !string.Equals(context.PageTableMap.GetValueOrDefault(i.PageNumber), "sqlite_master", StringComparison.OrdinalIgnoreCase))
+            .Where(i => context.Match(i) is null)
+            .Select(i => i.WalFrame!.Value)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Recovers the records of the given WAL frames (1-based) into <paramref name="tableName"/>'s
+    /// recovered table, as the analyst has decided the frames' pages belong to that table. Used for
+    /// frames <see cref="FindUnmatchedWalFrames"/> reports, which automatic recovery skips. Records
+    /// are de-duplicated exactly as automatic recovery does them — a row that's live, or already
+    /// recovered, isn't added again — and tagged <see cref="RecoveryMethodWalFrameAssigned"/> (or
+    /// <see cref="RecoveryMethodWalPreviousVersionAssigned"/> for an older version of a live row),
+    /// so the manual attribution stays visible. Frames that don't hold a table leaf page are
+    /// ignored.
+    /// </summary>
+    /// <remarks>Each frame's records are first checked against the table (<see cref="RecordFit"/>):
+    /// a frame whose records don't fit isn't added, and is returned in
+    /// <see cref="WalFrameAssignmentResult.Rejected"/> with the reason. Values of an unexpected
+    /// type don't stop a frame; they're counted in <see cref="WalFrameAssignmentResult.TypeMismatches"/>.</remarks>
+    /// <exception cref="ArgumentException"><paramref name="tableName"/> isn't a user table of
+    /// <paramref name="database"/> with a parseable schema.</exception>
+    public static WalFrameAssignmentResult InsertAssignedWalFrameRows(
+        SqliteConnection connection,
+        SqliteForensicDatabase database,
+        WalFile wal,
+        IEnumerable<int> frameNumbers,
+        string tableName,
+        RecoveryFlags? flags = null)
+    {
+        var wanted = frameNumbers.ToHashSet();
+        var images = WalLeafImages(wal).Where(i => wanted.Contains(i.WalFrame!.Value)).ToList();
+
+        var context = HistoryContext.Build(connection, database, WalCommittedPages(wal),
+            flags ?? RecoveryFlags.Default, createRecoveredTables: true);
+        if (context is null || !context.AllSchemas.TryGetValue(tableName, out var table))
+            throw new ArgumentException($"'{tableName}' isn't a table whose records can be recovered", nameof(tableName));
+
+        // Only frames whose records could be the table's
+        var structure = RecordStructure.FromSchema(table.Schema);
+        var rejected = new List<(int Frame, string Reason)>();
+        int typeMismatches = 0;
+        images = images.Where(image =>
+        {
+            string? reason = RecordFit.CheckPage((TableBTreeLeafPage)image.Page, table.Schema, structure, out int mismatches);
+            if (reason is not null)
+            {
+                rejected.Add((image.WalFrame!.Value, reason));
+                return false;
+            }
+            typeMismatches += mismatches;
+            return true;
+        }).ToList();
+        if (images.Count == 0) return new WalFrameAssignmentResult(0, rejected, typeMismatches);
+
+        context.LoadPreviouslyAdded(RecoveryMethodWalFrameAssigned, RecoveryMethodWalPreviousVersionAssigned);
+        using (var create = connection.CreateCommand())
+        {
+            create.CommandText = $"""
+                CREATE TABLE IF NOT EXISTS {QuoteIdentifier(WalFrameAssignmentsTableName)}
+                    (wal_frame INTEGER NOT NULL, table_name TEXT NOT NULL, assigned_utc TEXT NOT NULL, records_added INTEGER NOT NULL)
+                """;
+            create.ExecuteNonQuery();
+        }
+
+        int inserted = 0;
+        string assignedUtc = DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        using var transaction = connection.BeginTransaction();
+        foreach (var image in images)
+        {
+            int added = context.InsertRows(transaction, image, table.Schema,
+                RecoveryMethodWalFrameAssigned, RecoveryMethodWalPreviousVersionAssigned, assigned: true);
+            inserted += added;
+
+            using var record = connection.CreateCommand();
+            record.Transaction = transaction;
+            record.CommandText = $"INSERT INTO {QuoteIdentifier(WalFrameAssignmentsTableName)} VALUES (@f, @t, @u, @n)";
+            record.Parameters.AddWithValue("@f", image.WalFrame!.Value);
+            record.Parameters.AddWithValue("@t", table.Schema.TableName);
+            record.Parameters.AddWithValue("@u", assignedUtc);
+            record.Parameters.AddWithValue("@n", added);
+            record.ExecuteNonQuery();
+        }
+        transaction.Commit();
+        return new WalFrameAssignmentResult(inserted, rejected, typeMismatches);
+    }
+
+    /// <summary>What <see cref="InsertAssignedWalFrameRows"/> did: records inserted, frames not
+    /// added because their records don't fit the table (with why), and how many of the added
+    /// frames' record values are of a type the table's columns wouldn't hold.</summary>
+    public sealed record WalFrameAssignmentResult(
+        int Inserted, IReadOnlyList<(int Frame, string Reason)> Rejected, int TypeMismatches);
+
+    /// <summary>
+    /// The user tables earlier page images can be recovered into — every table with a parseable
+    /// schema except sqlite_* and virtual tables — ordered by name. These are the tables
+    /// <see cref="InsertAssignedWalFrameRows"/> accepts.
+    /// </summary>
+    public static IReadOnlyList<TableSchema> RecoverableTables(SqliteForensicDatabase database) =>
+        ReadRecoverableSchemas(database)
+            .OrderBy(e => e.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(e => e.Value.Schema)
+            .ToList();
+
+    private static Dictionary<string, (TableSchema Schema, uint RootPage)> ReadRecoverableSchemas(SqliteForensicDatabase database)
+    {
+        var allSchemas = new Dictionary<string, (TableSchema Schema, uint RootPage)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var masterRow in database.ReadSqliteMaster())
+        {
+            if (masterRow.ObjectType != SqliteMasterObjectType.Table) continue;
+            if (masterRow.Name is null || masterRow.Sql is null || masterRow.RootPage is null) continue;
+            if (masterRow.Name.StartsWith("sqlite_", StringComparison.OrdinalIgnoreCase)) continue;
+            if (masterRow.Sql.Contains("VIRTUAL TABLE", StringComparison.OrdinalIgnoreCase)) continue;
+            var schema = CreateTableParser.ExtractTableSchema(masterRow.Sql);
+            if (schema is null || schema.Columns.Count == 0) continue;
+            allSchemas[masterRow.Name] = (schema, masterRow.RootPage.Value);
+        }
+        return allSchemas;
+    }
+
+    /// <summary>
+    /// The WAL frames (1-based) the analyst assigned to a table with
+    /// <see cref="InsertAssignedWalFrameRows"/>, and the table(s) each was assigned to, read from
+    /// the shadow database — so a reopened project still shows them.
+    /// </summary>
+    public static IReadOnlyDictionary<int, IReadOnlyList<string>> ReadAssignedWalFrames(SqliteConnection connection)
+    {
+        var result = new Dictionary<int, List<string>>();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT DISTINCT wal_frame, table_name FROM {QuoteIdentifier(WalFrameAssignmentsTableName)} ORDER BY wal_frame, table_name";
+        try
+        {
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                int frame = (int)reader.GetInt64(0);
+                if (!result.TryGetValue(frame, out var names)) result[frame] = names = [];
+                names.Add(reader.GetString(1));
+            }
+        }
+        catch (SqliteException) { /* no frames assigned yet */ }
+        return result.ToDictionary(e => e.Key, e => (IReadOnlyList<string>)e.Value);
+    }
+
+    /// <summary>Every WAL frame holding a table leaf page, oldest first, as a page image tagged
+    /// with its 1-based frame number.</summary>
+    private static IEnumerable<PageImage> WalLeafImages(WalFile wal) =>
+        wal.Frames
+            .Select((f, i) => new PageImage(f.Header.PageNumber, f.Page, i + 1, null))
+            .Where(i => i.Page is TableBTreeLeafPage);
+
+    /// <summary>Each page's latest committed frame: its rows are live as far as SQLite is concerned.</summary>
+    private static IEnumerable<(uint PageNumber, SqlitePage Page)> WalCommittedPages(WalFile wal) =>
+        wal.CommittedFrames
             .GroupBy(f => f.Header.PageNumber)
             .Select(g => g.Last())
             .Select(f => (f.Header.PageNumber, f.Page));
-
-        return InsertHistoricalPageRows(connection, database, pageImages,
-            RecoveryMethodWalFrame, RecoveryMethodWalPreviousVersion, committedPages,
-            flags ?? RecoveryFlags.Default);
-    }
 
     /// <summary>
     /// Recovers records from the database file's own version of every page the WAL's committed
@@ -1059,125 +1258,195 @@ public static class ShadowDatabaseBuilder
             .ToList();
         if (leafImages.Count == 0) return 0;
 
-        var pageTableMap = database.BuildPageTableMap();
+        var context = HistoryContext.Build(connection, database, alsoLivePages, deletedDataFlags, createRecoveredTables: true);
+        if (context is null) return 0;
 
-        // Collect all parseable user-table schemas
-        var allSchemas = new Dictionary<string, (TableSchema Schema, uint RootPage)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var masterRow in database.ReadSqliteMaster())
-        {
-            if (masterRow.ObjectType != SqliteMasterObjectType.Table) continue;
-            if (masterRow.Name is null || masterRow.Sql is null || masterRow.RootPage is null) continue;
-            if (masterRow.Name.StartsWith("sqlite_", StringComparison.OrdinalIgnoreCase)) continue;
-            if (masterRow.Sql.Contains("VIRTUAL TABLE", StringComparison.OrdinalIgnoreCase)) continue;
-            var schema = CreateTableParser.ExtractTableSchema(masterRow.Sql);
-            if (schema is null || schema.Columns.Count == 0) continue;
-            allSchemas[masterRow.Name] = (schema, masterRow.RootPage.Value);
-        }
-        if (allSchemas.Count == 0) return 0;
-
-        // Pre-compute freelist page numbers for correlation
-        var freelistPages = new HashSet<uint>();
-        try
-        {
-            foreach (var trunk in database.ReadFreelistChain())
-            {
-                freelistPages.Add(trunk.PageNumber);
-                foreach (uint leaf in trunk.LeafPageNumbers)
-                    freelistPages.Add(leaf);
-            }
-        }
-        catch { }
-
-        // Build per-table: live rowid sets and current field-value snapshots
-        var liveRowIds   = new Dictionary<string, HashSet<long>>(StringComparer.OrdinalIgnoreCase);
-        var livePayloads = new Dictionary<string, Dictionary<long, List<SqliteValue?>>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (tableName, (schema, rootPage)) in allSchemas)
-        {
-            var ids      = new HashSet<long>();
-            var payloads = new Dictionary<long, List<SqliteValue?>>();
-            foreach (var row in database.ReadTableRows(rootPage))
-            {
-                ids.Add(row.RowId);
-                payloads[row.RowId] = row.FieldValues;
-            }
-            liveRowIds[tableName]   = ids;
-            livePayloads[tableName] = payloads;
-        }
-
-        // Newer live versions of pages the database file is behind on (a WAL's committed frames):
-        // their rows count as live too, with their values taking precedence as the newer version.
-        foreach (var (pageNum, page) in alsoLivePages ?? [])
-        {
-            if (page is not TableBTreeLeafPage livePage) continue;
-            if (!pageTableMap.TryGetValue(pageNum, out var tableName)) continue;
-            if (!liveRowIds.TryGetValue(tableName, out var ids)) continue;
-            foreach (var cell in livePage.Cells)
-            {
-                ids.Add(cell.RowId.Value);
-                livePayloads[tableName][cell.RowId.Value] = cell.FieldValues;
-            }
-        }
-
-        // Build per-table: already-recovered rowid sets from the shadow DB, plus the subset this
-        // source has already contributed (by either of its methods) on an earlier run
-        var recoveredRowIds   = new Dictionary<string, HashSet<long>>(StringComparer.OrdinalIgnoreCase);
-        var previouslyAdded   = new Dictionary<string, HashSet<long>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (tableName, (schema, _)) in allSchemas)
-        {
-            recoveredRowIds[tableName] = GetRecoveredRowIdsFromShadow(connection, schema);
-            previouslyAdded[tableName] = GetRecoveredRowIdsFromShadow(connection, schema, deletedMethod, previousVersionMethod);
-        }
-
-        // Ensure recovered tables exist for every schema before opening a transaction
-        foreach (var (_, (schema, _)) in allSchemas)
-            EnsureRecoveredTableExists(connection, schema);
-
-        // Value-based de-duplication for deleted data (see remarks): values of live rows, and of
-        // every record already recovered, per table.
-        // Rowid-less recovered copies (keyed by values) are kept as their shadow rowids, so a complete
-        // copy of the same record found later replaces them rather than sitting beside them.
-        var liveValueKeys      = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        var recoveredValueKeys = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        var partialCopies      = new Dictionary<string, Dictionary<string, List<long>>>(StringComparer.OrdinalIgnoreCase);
-        var recoveredVersions  = new Dictionary<string, HashSet<(long RowId, string Key)>>(StringComparer.OrdinalIgnoreCase);
-        var recordStructures   = new Dictionary<string, RecordStructure>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (tableName, (schema, _)) in allSchemas)
-        {
-            liveValueKeys[tableName] = livePayloads[tableName].Values.Select(v => ValueKey(schema, v)).ToHashSet();
-            (recoveredValueKeys[tableName], partialCopies[tableName], recoveredVersions[tableName]) = GetRecoveredValueKeysFromShadow(connection, schema);
-            if (deletedDataFlags is not null)
-                recordStructures[tableName] = RecordStructure.FromSchema(schema);
-        }
-
-        var insertSqlPerTable = allSchemas.ToDictionary(
-            e => e.Key, e => BuildRecoveredInsertSql(e.Value.Schema), StringComparer.OrdinalIgnoreCase);
-
+        context.LoadPreviouslyAdded(deletedMethod, previousVersionMethod);
         int inserted = 0;
-
         using var transaction = connection.BeginTransaction();
-
-        foreach (var (pageNum, page, walFrame, journalRecord) in leafImages)
+        foreach (var image in leafImages)
         {
-            var imagePage = (TableBTreeLeafPage)page;
+            var schema = context.Match(image);
+            if (schema is null) continue;
+            inserted += context.InsertRows(transaction, image, schema, deletedMethod, previousVersionMethod, assigned: false);
+        }
+        transaction.Commit();
+        return inserted;
+    }
+
+    /// <summary>
+    /// What recovering rows from earlier page images needs to know, read once per pass: the
+    /// tables and their schemas, their live and already-recovered rows, and the keys used to
+    /// avoid recovering the same record twice. <see cref="Match"/> decides which table an image
+    /// belongs to; <see cref="InsertRows"/> inserts an image's rows into that table's recovered
+    /// table and keeps the keys up to date, so later images in the same pass are de-duplicated
+    /// against it.
+    /// </summary>
+    private sealed class HistoryContext
+    {
+        public required SqliteConnection Connection { get; init; }
+        public required SqliteForensicDatabase Database { get; init; }
+        public required RecoveryFlags? DeletedDataFlags { get; init; }
+        public required Dictionary<uint, string> PageTableMap { get; init; }
+        public required Dictionary<string, (TableSchema Schema, uint RootPage)> AllSchemas { get; init; }
+        public required HashSet<uint> FreelistPages { get; init; }
+        public required Dictionary<string, HashSet<long>> LiveRowIds { get; init; }
+        public required Dictionary<string, Dictionary<long, List<SqliteValue?>>> LivePayloads { get; init; }
+        public required Dictionary<string, HashSet<long>> RecoveredRowIds { get; init; }
+        public required Dictionary<string, LiveRowIndex> LiveRows { get; init; }
+        public required Dictionary<string, HashSet<string>> RecoveredValueKeys { get; init; }
+        public required Dictionary<string, Dictionary<string, List<long>>> PartialCopies { get; init; }
+        public required Dictionary<string, HashSet<(long RowId, string Key)>> RecoveredVersions { get; init; }
+        public required Dictionary<string, RecordStructure> RecordStructures { get; init; }
+        public required Dictionary<string, string> InsertSql { get; init; }
+
+        // Rowids a source (identified by its pair of methods) has already inserted, per table
+        private readonly Dictionary<(string Table, string Deleted, string Previous), HashSet<long>> _previouslyAdded = new();
+
+        /// <summary>Null when the database has no user tables whose schema can be parsed.</summary>
+        public static HistoryContext? Build(
+            SqliteConnection connection,
+            SqliteForensicDatabase database,
+            IEnumerable<(uint PageNumber, SqlitePage Page)>? alsoLivePages,
+            RecoveryFlags? deletedDataFlags,
+            bool createRecoveredTables)
+        {
+            var pageTableMap = database.BuildPageTableMap();
+            var allSchemas = ReadRecoverableSchemas(database);
+            if (allSchemas.Count == 0) return null;
+
+            // Pre-compute freelist page numbers for correlation
+            var freelistPages = new HashSet<uint>();
+            try
+            {
+                foreach (var trunk in database.ReadFreelistChain())
+                {
+                    freelistPages.Add(trunk.PageNumber);
+                    foreach (uint leaf in trunk.LeafPageNumbers)
+                        freelistPages.Add(leaf);
+                }
+            }
+            catch { }
+
+            // Build per-table: live rowid sets and current field-value snapshots
+            var liveRowIds   = new Dictionary<string, HashSet<long>>(StringComparer.OrdinalIgnoreCase);
+            var livePayloads = new Dictionary<string, Dictionary<long, List<SqliteValue?>>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (tableName, (schema, rootPage)) in allSchemas)
+            {
+                var ids      = new HashSet<long>();
+                var payloads = new Dictionary<long, List<SqliteValue?>>();
+                foreach (var row in database.ReadTableRows(rootPage))
+                {
+                    ids.Add(row.RowId);
+                    payloads[row.RowId] = row.FieldValues;
+                }
+                liveRowIds[tableName]   = ids;
+                livePayloads[tableName] = payloads;
+            }
+
+            // Newer live versions of pages the database file is behind on (a WAL's committed frames):
+            // their rows count as live too, with their values taking precedence as the newer version.
+            foreach (var (pageNum, page) in alsoLivePages ?? [])
+            {
+                if (page is not TableBTreeLeafPage livePage) continue;
+                if (!pageTableMap.TryGetValue(pageNum, out var tableName)) continue;
+                if (!liveRowIds.TryGetValue(tableName, out var ids)) continue;
+                foreach (var cell in livePage.Cells)
+                {
+                    ids.Add(cell.RowId.Value);
+                    livePayloads[tableName][cell.RowId.Value] = cell.FieldValues;
+                }
+            }
+
+            // Build per-table: already-recovered rowid sets from the shadow DB
+            var recoveredRowIds = new Dictionary<string, HashSet<long>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (tableName, (schema, _)) in allSchemas)
+                recoveredRowIds[tableName] = GetRecoveredRowIdsFromShadow(connection, schema);
+
+            // Ensure recovered tables exist for every schema before opening a transaction
+            if (createRecoveredTables)
+                foreach (var (_, (schema, _)) in allSchemas)
+                    EnsureRecoveredTableExists(connection, schema);
+
+            // Value-based de-duplication for deleted data (see remarks): values of live rows, and of
+            // every record already recovered, per table.
+            // Rowid-less recovered copies (keyed by values) are kept as their shadow rowids, so a complete
+            // copy of the same record found later replaces them rather than sitting beside them.
+            var liveRowIndexes     = new Dictionary<string, LiveRowIndex>(StringComparer.OrdinalIgnoreCase);
+            var recoveredValueKeys = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            var partialCopies      = new Dictionary<string, Dictionary<string, List<long>>>(StringComparer.OrdinalIgnoreCase);
+            var recoveredVersions  = new Dictionary<string, HashSet<(long RowId, string Key)>>(StringComparer.OrdinalIgnoreCase);
+            var recordStructures   = new Dictionary<string, RecordStructure>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (tableName, (schema, _)) in allSchemas)
+            {
+                liveRowIndexes[tableName] = new LiveRowIndex(schema, livePayloads[tableName]);
+                (recoveredValueKeys[tableName], partialCopies[tableName], recoveredVersions[tableName]) = GetRecoveredValueKeysFromShadow(connection, schema);
+                if (deletedDataFlags is not null)
+                    recordStructures[tableName] = RecordStructure.FromSchema(schema);
+            }
+
+            return new HistoryContext
+            {
+                Connection         = connection,
+                Database           = database,
+                DeletedDataFlags   = deletedDataFlags,
+                PageTableMap       = pageTableMap,
+                AllSchemas         = allSchemas,
+                FreelistPages      = freelistPages,
+                LiveRowIds         = liveRowIds,
+                LivePayloads       = livePayloads,
+                RecoveredRowIds    = recoveredRowIds,
+                LiveRows           = liveRowIndexes,
+                RecoveredValueKeys = recoveredValueKeys,
+                PartialCopies      = partialCopies,
+                RecoveredVersions  = recoveredVersions,
+                RecordStructures   = recordStructures,
+                InsertSql          = allSchemas.ToDictionary(
+                    e => e.Key, e => BuildRecoveredInsertSql(e.Value.Schema), StringComparer.OrdinalIgnoreCase),
+            };
+        }
+
+        /// <summary>The table automatic recovery attributes a table-leaf image to, or null if it
+        /// can't tell (see <see cref="CorrelatePageImageToSchema"/>).</summary>
+        public TableSchema? Match(PageImage image)
+        {
+            var imagePage = (TableBTreeLeafPage)image.Page;
             var schema = CorrelatePageImageToSchema(
-                imagePage, pageNum, database, pageTableMap, allSchemas,
-                liveRowIds, recoveredRowIds, freelistPages);
+                imagePage, image.PageNumber, Database, PageTableMap, AllSchemas,
+                LiveRowIds, RecoveredRowIds, FreelistPages);
             // An image with no live cells can't be matched by rowid; for deleted data, fall back to
             // the table that owns the page now.
-            if (schema is null && deletedDataFlags is not null && imagePage.Cells.Count == 0 &&
-                pageTableMap.TryGetValue(pageNum, out var ownerName) && allSchemas.TryGetValue(ownerName, out var owner))
+            if (schema is null && DeletedDataFlags is not null && imagePage.Cells.Count == 0 &&
+                PageTableMap.TryGetValue(image.PageNumber, out var ownerName) && AllSchemas.TryGetValue(ownerName, out var owner))
                 schema = owner.Schema;
-            if (schema is null) continue;
+            return schema;
+        }
 
+        /// <summary>
+        /// Inserts <paramref name="image"/>'s records that aren't live or already recovered into
+        /// <paramref name="schema"/>'s recovered table: its cells as <paramref name="deletedMethod"/>
+        /// or <paramref name="previousVersionMethod"/>, then (with <see cref="DeletedDataFlags"/>)
+        /// its deleted data under each technique's own method — or, when the table was
+        /// <paramref name="assigned"/> by the analyst rather than matched, under
+        /// <paramref name="deletedMethod"/> too, since that attribution is what the method records.
+        /// Returns the number inserted.
+        /// </summary>
+        public int InsertRows(SqliteTransaction transaction, PageImage image, TableSchema schema,
+            string deletedMethod, string previousVersionMethod, bool assigned)
+        {
+            var (pageNum, page, walFrame, journalRecord) = image;
+            var imagePage = (TableBTreeLeafPage)page;
+            var connection = Connection;
             string tableName = schema.TableName;
-            var knownLive      = liveRowIds.GetValueOrDefault(tableName)    ?? [];
-            var knownRecovered = recoveredRowIds.GetValueOrDefault(tableName) ?? [];
-            var knownPayloads  = livePayloads.GetValueOrDefault(tableName)  ?? [];
+            var knownLive      = LiveRowIds.GetValueOrDefault(tableName)      ?? [];
+            var knownRecovered = RecoveredRowIds.GetValueOrDefault(tableName) ?? [];
+            var knownPayloads  = LivePayloads.GetValueOrDefault(tableName)    ?? [];
 
             // Rowids this source has already inserted (oldest version wins)
-            var addedSet = previouslyAdded[tableName];
+            var addedSet = PreviouslyAdded(schema, deletedMethod, previousVersionMethod);
 
-            string insertSql = insertSqlPerTable[tableName];
+            string insertSql = InsertSql[tableName];
+            int inserted = 0;
 
             foreach (var cell in imagePage.Cells)
             {
@@ -1187,10 +1456,10 @@ public static class ShadowDatabaseBuilder
                 if (!knownLive.Contains(rowId) && !knownRecovered.Contains(rowId))
                 {
                     // Stage 2: record deleted before the current DB version
-                    ReplacePartialCopies(connection, transaction, schema, partialCopies[tableName], ValueKey(schema, cell.FieldValues));
+                    ReplacePartialCopies(connection, transaction, schema, PartialCopies[tableName], ValueKey(schema, cell.FieldValues));
                     InsertRecoveredCellInTransaction(connection, transaction, insertSql, schema, cell, pageNum, deletedMethod, walFrame, journalRecord);
                     addedSet.Add(rowId);
-                    recoveredValueKeys[tableName].Add(ValueKey(schema, cell.FieldValues));
+                    RecoveredValueKeys[tableName].Add(ValueKey(schema, cell.FieldValues));
                     inserted++;
                 }
                 else if (knownLive.Contains(rowId) && knownPayloads.TryGetValue(rowId, out var livePayload))
@@ -1199,66 +1468,82 @@ public static class ShadowDatabaseBuilder
                     // unless another pass already recovered this same version (e.g. from the file
                     // as well as from a WAL frame that still held it)
                     if (FieldsDiffer(cell.FieldValues, livePayload) &&
-                        !recoveredVersions[tableName].Contains((rowId, ValueKey(schema, cell.FieldValues))))
+                        !RecoveredVersions[tableName].Contains((rowId, ValueKey(schema, cell.FieldValues))))
                     {
-                        ReplacePartialCopies(connection, transaction, schema, partialCopies[tableName], ValueKey(schema, cell.FieldValues));
+                        ReplacePartialCopies(connection, transaction, schema, PartialCopies[tableName], ValueKey(schema, cell.FieldValues));
                         InsertRecoveredCellInTransaction(connection, transaction, insertSql, schema, cell, pageNum, previousVersionMethod, walFrame, journalRecord);
-                        recoveredVersions[tableName].Add((rowId, ValueKey(schema, cell.FieldValues)));
+                        RecoveredVersions[tableName].Add((rowId, ValueKey(schema, cell.FieldValues)));
                         addedSet.Add(rowId);
-                        recoveredValueKeys[tableName].Add(ValueKey(schema, cell.FieldValues));
+                        RecoveredValueKeys[tableName].Add(ValueKey(schema, cell.FieldValues));
                         inserted++;
                     }
                 }
             }
 
-            if (deletedDataFlags is null) continue;
+            if (DeletedDataFlags is null) return inserted;
 
             // Deleted data inside the image: the same three techniques as in-tree recovery
+            var recordStructure = RecordStructures[tableName];
             var candidates = new List<(BTreeLeafCell Cell, string Method)>();
-            if (deletedDataFlags.DeletedCells)
+            if (DeletedDataFlags.DeletedCells)
                 candidates.AddRange(imagePage.DeletedCells.Select(c => (c, RecoveryMethodDeletedCell)));
-            if (deletedDataFlags.InTreeCarving)
+            if (DeletedDataFlags.InTreeCarving)
             {
-                imagePage.CarveDeletedCells(recordStructures[tableName]);
+                imagePage.CarveDeletedCells(recordStructure);
                 candidates.AddRange(imagePage.CarvedCells.Select(c => (c, RecoveryMethodCarving)));
             }
-            if (deletedDataFlags.FreeblockCarving)
+            if (DeletedDataFlags.FreeblockCarving)
             {
-                imagePage.CarveFreeblockCells(recordStructures[tableName]);
+                imagePage.CarveFreeblockCells(recordStructure);
                 candidates.AddRange(imagePage.FreeblockCells.Select(c => (c, RecoveryMethodFreeblock)));
             }
 
-            var liveKeys = liveValueKeys[tableName];
-            var seenKeys = recoveredValueKeys[tableName];
-            foreach (var (cell, method) in candidates)
+            var liveRows = LiveRows[tableName];
+            var seenKeys = RecoveredValueKeys[tableName];
+            foreach (var (cell, technique) in candidates)
             {
                 if (cell.FieldValues.All(v => v?.Value is null)) continue;   // nothing left to recover
                 string key = ValueKey(schema, cell.FieldValues);
                 long rowId = cell.RowId.Value;
 
-                // A copy of a live row: by rowid and values when the rowid survives, otherwise by values
-                if (rowId > 0 && knownPayloads.TryGetValue(rowId, out var live) && !FieldsDiffer(cell.FieldValues, live)) continue;
-                if (rowId <= 0 && liveKeys.Contains(key)) continue;
+                if (liveRows.CopyOf(cell, key) is not null) continue;
                 // Already recovered, from this image or an earlier one, or by in-tree recovery —
                 // unless this copy kept its rowid and the earlier ones didn't
-                bool replacesPartial = rowId > 0 && partialCopies[tableName].ContainsKey(key);
+                bool replacesPartial = rowId > 0 && PartialCopies[tableName].ContainsKey(key);
                 if (!seenKeys.Add(key) && !replacesPartial) continue;
                 if (replacesPartial)
-                    ReplacePartialCopies(connection, transaction, schema, partialCopies[tableName], key);
+                    ReplacePartialCopies(connection, transaction, schema, PartialCopies[tableName], key);
 
+                string method = assigned ? deletedMethod : technique;
                 long shadowRowId = InsertRecoveredCellInTransaction(connection, transaction, insertSql, schema, cell, pageNum, method, walFrame, journalRecord);
                 if (rowId <= 0)
                 {
-                    if (!partialCopies[tableName].TryGetValue(key, out var ids))
-                        partialCopies[tableName][key] = ids = [];
+                    if (!PartialCopies[tableName].TryGetValue(key, out var ids))
+                        PartialCopies[tableName][key] = ids = [];
                     ids.Add(shadowRowId);
                 }
                 inserted++;
             }
+            return inserted;
         }
 
-        transaction.Commit();
-        return inserted;
+        /// <summary>Reads, for every table, the rowids a source recovering under these two methods
+        /// has already inserted (e.g. on an earlier run). Call before opening the transaction
+        /// <see cref="InsertRows"/> uses, as it reads the shadow database outside it.</summary>
+        public void LoadPreviouslyAdded(string deletedMethod, string previousVersionMethod)
+        {
+            foreach (var (_, (schema, _)) in AllSchemas)
+            {
+                var key = (schema.TableName.ToLowerInvariant(), deletedMethod, previousVersionMethod);
+                if (!_previouslyAdded.ContainsKey(key))
+                    _previouslyAdded[key] = GetRecoveredRowIdsFromShadow(Connection, schema, deletedMethod, previousVersionMethod);
+            }
+        }
+
+        private HashSet<long> PreviouslyAdded(TableSchema schema, string deletedMethod, string previousVersionMethod) =>
+            _previouslyAdded.TryGetValue((schema.TableName.ToLowerInvariant(), deletedMethod, previousVersionMethod), out var set)
+                ? set
+                : throw new InvalidOperationException($"{nameof(LoadPreviouslyAdded)} wasn't called for {deletedMethod}/{previousVersionMethod}");
     }
 
     /// <summary>
@@ -1398,13 +1683,13 @@ public static class ShadowDatabaseBuilder
         return candidates.Count == 1 ? candidates[0] : null;
     }
 
-    private static bool CellMatchesSchema(BTreeLeafCell cell, TableSchema schema)
-    {
-        int expected = schema.Columns.Count(c => !c.IsRowIdAlias);
-        return cell.FieldValues.Count == expected;
-    }
+    /// <summary>A record has one field per column — including the rowid alias, whose slot SQLite
+    /// fills with NULL — and fits <see cref="RecordFit"/>'s checks.</summary>
+    private static bool CellMatchesSchema(BTreeLeafCell cell, TableSchema schema) =>
+        cell.HeaderEntries.Count == schema.Columns.Count &&
+        RecordFit.Check(cell, schema, RecordStructure.FromSchema(schema), out _) is null;
 
-    private static bool FieldsDiffer(List<SqliteValue?> frameFields, List<SqliteValue?> liveFields)
+    internal static bool FieldsDiffer(List<SqliteValue?> frameFields, List<SqliteValue?> liveFields)
     {
         if (frameFields.Count != liveFields.Count) return true;
         for (int i = 0; i < frameFields.Count; i++)

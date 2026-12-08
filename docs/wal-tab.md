@@ -44,13 +44,33 @@ Only committed frames are treated as live data: the shadow database's live table
 
 Every frame is searched for history, including committed frames that a later committed frame replaced. A row inserted and then deleted within the WAL may survive only there. From each frame SHARD recovers into `_shard_recovered_<table>`:
 - records that are no longer live (`wal_frame`), or older versions of rows that are (`wal_previous_version`);
-- deleted data inside the frame's page image: deleted cells, unallocated space and freeblocks (`deleted_cell`, `carving`, `freeblock`).
+- deleted data inside the frame's page image: deleted cells, unallocated space and freeblocks (`deleted_cell`, `carving`, `freeblock`). Copies of rows that are still live are left out (the frame view labels them **copy of live row N**).
 
 Rows the committed frames deleted or changed are also recovered from the database file's own version of the page (`db_file_deleted_in_wal`, `db_file_previous_version`), along with that page's deleted data.
 
 The `_wal_frame` column says which frame a recovered record came from (NULL when it came from the database file). Each record is listed once: copies of a live row are skipped, and a copy that kept its rowid replaces copies of the same record that didn't.
 
 Select a frame to view its contents on the right.
+
+### Frames not matched to a table
+
+To recover a frame's records, SHARD has to work out which table its page belonged to. It uses the table that owns that page number now, checked against the frame's rowids. That fails when the page number isn't part of any table now, or now belongs to a different table: for example, the page was beyond the end of the database file, or was freed and reused. Such a frame's records aren't recovered automatically.
+
+These frames are marked **NO TABLE**, and the status bar says how many there are. Above the list:
+
+1. Tick **No table only** to list just those frames.
+2. Select the frames whose records belong to one table (Ctrl/Shift-click, or Ctrl+A for all of them). Only unmatched frames in the selection are used.
+3. Choose the table and click **Add records**.
+
+Only tables that every record in the selected frames fits are offered:
+- a record can't have more fields than the table has columns. It can have fewer, since a column added later with `ALTER TABLE ADD COLUMN` leaves older records shorter;
+- where the table has an `INTEGER PRIMARY KEY` (rowid) column, the record must hold NULL in that column's place, as SQLite always stores it there.
+
+A value of a type the column wouldn't normally hold (e.g. text in an `INTEGER` column), or a NULL in a `NOT NULL` column, doesn't rule a table out, because SQLite allows it, but the list shows how many such values each table would get, e.g. `messages  (124 values of unexpected type)`. A table that fits with many of them is probably the wrong one. The same check runs again when the records are added: a frame that doesn't fit isn't added, and the status bar says why.
+
+Their records are recovered into `_shard_recovered_<table>` the same way as automatic WAL recovery: rows that are live or already recovered aren't added again. They're tagged `wal_frame_assigned` (or `wal_previous_version_assigned` for an older version of a live row), with the frame in `_wal_frame`, so a report can always tell them from records SHARD attributed itself. Deleted data inside those frames is tagged `wal_frame_assigned` too, since its table is also the analyst's choice.
+
+An assigned frame shows **→ table** instead of **NO TABLE**, even if all its records had already come from another frame, and drops out of the **No table only** list. Once every frame is assigned, the filter turns itself off. Each assignment is kept in the project's `_shard_wal_frame_assignments` table (frame, table, time and records added), so it's still shown when the project is reopened.
 
 ## Frame detail (centre panel)
 

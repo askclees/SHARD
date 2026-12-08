@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using ReactiveUI;
 using SHARD.Core;
 using SHARD.Core.Pages;
+using SHARD.Core.Records;
+using SHARD.Core.Schema;
 using SHARD.Core.WAL;
 
 namespace SHARD.ViewModels;
@@ -17,7 +19,151 @@ public sealed class WalViewModel : ViewModelBase
     public string TabHeader => $"WAL ({Frames.Count} frames)";
 
     public ObservableCollection<InfoRow>               HeaderRows { get; } = [];
+    /// <summary>Every frame, in file order (frame N is at index N - 1).</summary>
     public ObservableCollection<WalFrameEntryViewModel> Frames    { get; } = [];
+    /// <summary>The frames the list shows: all of them, or only unmatched ones.</summary>
+    public ObservableCollection<WalFrameEntryViewModel> VisibleFrames { get; } = [];
+
+    // ── Unmatched frames and assigning them to a table ───────────────────────
+
+    private bool _showUnmatchedOnly;
+    /// <summary>Show only table leaf frames WAL recovery couldn't attribute to a table and that
+    /// haven't been added to one by hand yet.</summary>
+    public bool ShowUnmatchedOnly
+    {
+        get => _showUnmatchedOnly;
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _showUnmatchedOnly, value);
+            RefreshVisibleFrames();
+        }
+    }
+
+    private int _unmatchedCount;
+    public int UnmatchedCount
+    {
+        get => _unmatchedCount;
+        private set
+        {
+            this.RaiseAndSetIfChanged(ref _unmatchedCount, value);
+            this.RaisePropertyChanged(nameof(UnmatchedFilterLabel));
+            this.RaisePropertyChanged(nameof(HasUnmatched));
+        }
+    }
+    public bool   HasUnmatched         => _unmatchedCount > 0;
+    public string UnmatchedFilterLabel => $"No table only ({_unmatchedCount})";
+
+    // Every table frames could be added to; AssignableTables narrows it to those the selection fits
+    private IReadOnlyList<TableSchema> _allTables = [];
+
+    /// <summary>The tables every record in the selected unmatched frames fits (see
+    /// <see cref="RecordFit"/>): the only ones offered.</summary>
+    public ObservableCollection<AssignableTableViewModel> AssignableTables { get; } = [];
+
+    private AssignableTableViewModel? _assignTable;
+    public AssignableTableViewModel? AssignTable
+    {
+        get => _assignTable;
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _assignTable, value);
+            this.RaisePropertyChanged(nameof(CanAssign));
+        }
+    }
+
+    /// <summary>Shown in the empty table list: why there's nothing to choose.</summary>
+    public string AssignTablePlaceholder => SelectedUnmatchedFrameNumbers.Count == 0
+        ? "Select frames first"
+        : AssignableTables.Count == 0 ? "No table fits these records" : "Table…";
+
+    private IReadOnlyList<WalFrameEntryViewModel> _selectedFrames = [];
+    /// <summary>The selected frames that are unmatched: the ones "Add records" adds.</summary>
+    public IReadOnlyList<int> SelectedUnmatchedFrameNumbers =>
+        _selectedFrames.Where(f => f.IsUnmatched).Select(f => f.FrameIndex).ToList();
+
+    public bool   CanAssign   => _assignTable is not null && SelectedUnmatchedFrameNumbers.Count > 0;
+    public string AssignLabel => SelectedUnmatchedFrameNumbers.Count switch
+    {
+        0 => "Select unmatched frames (Ctrl/Shift-click, Ctrl+A) to add their records to",
+        1 => "Add records from the selected unmatched frame to",
+        var n => $"Add records from {n} selected unmatched frames to",
+    };
+
+    /// <summary>Called by the view as the list's selection changes (it allows several).</summary>
+    public void SetSelectedFrames(IReadOnlyList<WalFrameEntryViewModel> frames)
+    {
+        _selectedFrames = frames;
+        RefreshAssignableTables();
+    }
+
+    /// <summary>Offers only the tables the selected unmatched frames' records all fit, keeping the
+    /// chosen one if it still fits.</summary>
+    private void RefreshAssignableTables()
+    {
+        var pages = _selectedFrames
+            .Where(f => f.IsUnmatched && f.Frame.Page is TableBTreeLeafPage)
+            .Select(f => (TableBTreeLeafPage)f.Frame.Page)
+            .ToList();
+        var fitting = pages.Count == 0
+            ? []
+            : RecordFit.FittingTables(_allTables, pages)
+                .Select(t => new AssignableTableViewModel(t.Schema.TableName, t.TypeMismatches))
+                .ToList();
+
+        string? keep = _assignTable?.Name;
+        AssignableTables.Clear();
+        foreach (var t in fitting) AssignableTables.Add(t);
+        AssignTable = AssignableTables.FirstOrDefault(t => t.Name == keep)
+                   ?? (AssignableTables.Count == 1 ? AssignableTables[0] : null);
+
+        this.RaisePropertyChanged(nameof(AssignLabel));
+        this.RaisePropertyChanged(nameof(AssignTablePlaceholder));
+        this.RaisePropertyChanged(nameof(CanAssign));
+    }
+
+    /// <summary>Marks which frames are unmatched and which were assigned to a table by hand, and
+    /// the tables they can be assigned to.</summary>
+    public void SetMatchState(IReadOnlyCollection<int> unmatchedFrames,
+        IReadOnlyDictionary<int, IReadOnlyList<string>> assignedFrames, IReadOnlyList<TableSchema> tables)
+    {
+        var unmatched = unmatchedFrames.ToHashSet();
+        foreach (var frame in Frames)
+        {
+            frame.IsUnmatched    = unmatched.Contains(frame.FrameIndex);
+            frame.AssignedTables = assignedFrames.GetValueOrDefault(frame.FrameIndex) ?? [];
+        }
+        int waiting = Frames.Count(AwaitsTable);
+        UnmatchedCount = waiting;
+        _allTables = tables;
+
+        // Frames just added to a table drop out of the filtered list. With none left, the filter
+        // (whose checkbox is then hidden) is turned off rather than left showing an empty list.
+        if (waiting == 0 && _showUnmatchedOnly) ShowUnmatchedOnly = false;
+        else if (_showUnmatchedOnly) RefreshVisibleFrames();
+        RefreshAssignableTables();
+    }
+
+    /// <summary>A frame recovery can't attribute to a table that hasn't been added to one by hand:
+    /// what the No table filter lists and counts. (An assigned frame stays unmatched, since
+    /// automatic recovery still can't place it, but is marked with its table instead.)</summary>
+    private static bool AwaitsTable(WalFrameEntryViewModel f) => f.IsUnmatched && f.AssignedTables.Count == 0;
+
+    private void RefreshVisibleFrames()
+    {
+        var wanted = Frames
+            .Where(f => !_showUnmatchedOnly || AwaitsTable(f))
+            .ToList();
+        if (wanted.SequenceEqual(VisibleFrames)) return; // keeps the list's selection
+
+        var selected = SelectedFrame;
+        VisibleFrames.Clear();
+        foreach (var f in wanted) VisibleFrames.Add(f);
+        if (selected is not null && VisibleFrames.Contains(selected)) SelectedFrame = selected;
+    }
+
+    /// <summary>For a page and its table: which of its deleted cells and carved records are copies
+    /// of a live row, to label in the page view (see <see cref="PageViewModel"/>).</summary>
+    public Func<SqlitePage, string?, Func<BTreeLeafCell, long?>?>? CopyOfLiveRowFor { get; init; }
 
     private WalFrameEntryViewModel? _selectedFrame;
     public WalFrameEntryViewModel? SelectedFrame
@@ -26,7 +172,9 @@ public sealed class WalViewModel : ViewModelBase
         set
         {
             this.RaiseAndSetIfChanged(ref _selectedFrame, value);
-            SelectedFrameDetail     = value is not null ? new PageViewModel(value.Frame.Page) : null;
+            SelectedFrameDetail     = value is not null
+                ? new PageViewModel(value.Frame.Page, copyOfLiveRow: CopyOfLiveRowFor?.Invoke(value.Frame.Page, value.TableName))
+                : null;
             SelectedFrameComparison = value is not null ? BuildComparison(value.Frame, _walFile.Frames.IndexOf(value.Frame)) : null;
             RefreshTransactionView();
         }
@@ -105,6 +253,7 @@ public sealed class WalViewModel : ViewModelBase
         _pageTableMap = database.BuildPageTableMap();
         for (int i = 0; i < walFile.Frames.Count; i++)
             Frames.Add(new WalFrameEntryViewModel(walFile.Frames[i], i + 1, _pageTableMap));
+        RefreshVisibleFrames();
     }
 
     /// <summary>

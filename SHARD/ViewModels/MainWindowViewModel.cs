@@ -32,6 +32,8 @@ public sealed class MainWindowViewModel : ViewModelBase
         private set
         {
             this.RaiseAndSetIfChanged(ref _database, value);
+            _liveRowIndexes.Clear();
+            _livePageTableMap = null;
             // CarveTab is a lazily-computed property (built on first access from Database, not a
             // stored field Database's setter would otherwise refresh) — without this, a binding
             // that evaluated CarveTab before any database was open would stay stuck on that
@@ -459,6 +461,51 @@ public sealed class MainWindowViewModel : ViewModelBase
         }
     }
 
+    // Each table's live rows, read the first time one of its pages with deleted cells or carved
+    // records is shown, to label the ones that are copies of a live row (see LiveRowIndex)
+    private readonly Dictionary<string, LiveRowIndex?> _liveRowIndexes = new(StringComparer.OrdinalIgnoreCase);
+    // Which table each page belongs to in that state, for WAL frames and journal records whose page
+    // the file doesn't know (e.g. the WAL grew the database)
+    private Dictionary<uint, string>? _livePageTableMap;
+
+    /// <summary>
+    /// For a leaf page of <paramref name="tableName"/> (in the file, the WAL or the journal): which
+    /// of its deleted cells and carved records are copies of a row live in the project's live tables,
+    /// which recovery leaves out; null if there's nothing to label. Without a table name, the page
+    /// number's table in the live tables' state is used, as recovery does.
+    /// </summary>
+    private Func<BTreeLeafCell, long?>? CopyOfLiveRowFor(SqlitePage page, string? tableName)
+    {
+        if (page is not TableBTreeLeafPage tlp) return null;
+        if (tlp.DeletedCells.Count + tlp.CarvedCells.Count + tlp.FreeblockCells.Count == 0) return null;
+        var source = _session?.LiveTablesSource(Project) ?? Database;
+        if (source is null) return null;
+        if (string.IsNullOrEmpty(tableName))
+        {
+            try { _livePageTableMap ??= source.BuildPageTableMap(); }
+            catch { _livePageTableMap = []; }
+            if (!_livePageTableMap.TryGetValue(page.PageNumber, out tableName)) return null;
+        }
+        // Recovery doesn't recover SQLite's own tables, so it leaves nothing out of them either
+        if (tableName.StartsWith("sqlite_", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!_liveRowIndexes.TryGetValue(tableName, out var index))
+            _liveRowIndexes[tableName] = index = ReadLiveRows(source, tableName);
+        return index is null ? null : cell => index.CopyOf(cell);
+    }
+
+    private static LiveRowIndex? ReadLiveRows(SqliteForensicDatabase source, string tableName)
+    {
+        try
+        {
+            var row = source.ReadSqliteMaster().FirstOrDefault(r =>
+                r.ObjectType == SqliteMasterObjectType.Table && r.RootPage is not null && r.Sql is not null &&
+                string.Equals(r.Name, tableName, StringComparison.OrdinalIgnoreCase));
+            var schema = row is null ? null : CreateTableParser.ExtractTableSchema(row.Sql!);
+            return schema is null ? null : LiveRowIndex.FromRows(schema, source.ReadTableRows(row!.RootPage!.Value));
+        }
+        catch { return null; } // the table can't be read: show its pages without labels
+    }
+
     // ── Selected page (left panel selection; right panel detail) ─────────
     private PageListEntryViewModel? _selectedPage;
     public PageListEntryViewModel? SelectedPage
@@ -473,7 +520,8 @@ public sealed class MainWindowViewModel : ViewModelBase
             if (page is not null) RunPageRecovery(page, value!.TableName);
             SelectedPageDetail = page is not null
                 ? new PageViewModel(page, Database?.Header.ReservedBytesPerPage ?? 0,
-                    IsUnclaimed(page.PageNumber) ? () => WholePageResidual(page) : null)
+                    IsUnclaimed(page.PageNumber) ? () => WholePageResidual(page) : null,
+                    CopyOfLiveRowFor(page, value!.TableName))
                 : null;
             LastRecoveryResult = null;
             this.RaisePropertyChanged(nameof(CanTryRecoverRecord));
@@ -674,6 +722,8 @@ public sealed class MainWindowViewModel : ViewModelBase
         private set
         {
             this.RaiseAndSetIfChanged(ref _project, value);
+            _liveRowIndexes.Clear();
+            _livePageTableMap = null;
             this.RaisePropertyChanged(nameof(HasProject));
             this.RaisePropertyChanged(nameof(ProjectFolderPath));
             this.RaisePropertyChanged(nameof(CanTryRecoverRecord));
@@ -988,7 +1038,10 @@ public sealed class MainWindowViewModel : ViewModelBase
             Pages,
             pageNumber => Database?.ReadPage(pageNumber),
             pageNumber => _pageTableMap?.GetValueOrDefault(pageNumber),
-            tableName => Database?.GetTableSchema(tableName));
+            tableName => Database?.GetTableSchema(tableName),
+            () => Database?.Header.PageSize ?? 0,
+            () => WalTab?.WalFile,
+            () => JournalTab?.JournalFile);
         QueryTab  = new QueryViewModel();
 
         PageTypeFilters = new List<PageTypeToggleViewModel>
@@ -1435,6 +1488,9 @@ public sealed class MainWindowViewModel : ViewModelBase
         {
             Report("Saving project…");
             await InBackground(() => project.SaveTo(folderPath));
+            // Saving moves the shadow database into the project folder and deletes the temporary
+            // one, which the Query tab would otherwise go on opening (SQLite error 14)
+            QueryTab.SetShadowDatabasePath(project.ShadowDatabasePath);
             this.RaisePropertyChanged(nameof(ProjectFolderPath));
             StatusText = $"Project saved to {folderPath}";
         }
@@ -1623,7 +1679,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         {
             var wal = preloaded ?? await InBackground(() =>
                 new WalFile(walPath, db.Header.TextEncoding, db.Header.ReservedBytesPerPage, db.Layout));
-            WalTab = new WalViewModel(walPath, wal, Database);
+            WalTab = new WalViewModel(walPath, wal, Database) { CopyOfLiveRowFor = CopyOfLiveRowFor };
             JournalTab = null;
             StatusText += $"  ·  WAL: {wal.Frames.Count} frames";
             StatusText += $" ({wal.CommittedFrameCount} committed)";
@@ -1678,7 +1734,7 @@ public sealed class MainWindowViewModel : ViewModelBase
                 }
             }
 
-            JournalTab = new JournalViewModel(journalPath, journal, Database);
+            JournalTab = new JournalViewModel(journalPath, journal, Database) { CopyOfLiveRowFor = CopyOfLiveRowFor };
             WalTab = null;
             int records = JournalTab.Records.Count;
             StatusText += $"  ·  Journal: {records} record{(records == 1 ? "" : "s")} in " +
@@ -1740,6 +1796,67 @@ public sealed class MainWindowViewModel : ViewModelBase
         if (result.RecoveryError is not null)
             StatusText += $"  ·  WAL deleted recovery failed: {result.RecoveryError}";
         await UpdateRowStatesAsync();
+        await RefreshWalMatchStateAsync(reportUnmatched: true);
+    }
+
+    /// <summary>Marks the WAL tab's frames that recovery couldn't attribute to a table, and those
+    /// already added to one by hand.</summary>
+    private async Task RefreshWalMatchStateAsync(bool reportUnmatched = false)
+    {
+        if (Project is null || WalTab is null || _session is null) return;
+        var (session, project, walTab) = (_session, Project, WalTab);
+        try
+        {
+            var (unmatched, assigned, tables) = await InBackground(() => (
+                session.FindUnmatchedWalFrames(project, walTab.WalFile),
+                EvidenceSession.ReadAssignedWalFrames(project),
+                session.TablesForWalFrames(project, walTab.WalFile)));
+            walTab.SetMatchState(unmatched, assigned, tables);
+            int waiting = unmatched.Count(f => !assigned.ContainsKey(f));
+            if (reportUnmatched && waiting > 0)
+                StatusText += $"  ·  WAL: {waiting} leaf frame{(waiting == 1 ? "" : "s")} not matched to a table (WAL tab → No table only)";
+        }
+        catch (Exception ex)
+        {
+            StatusText += $"  ·  WAL: couldn't check frames against tables: {ex.Message}";
+        }
+    }
+
+    /// <summary>Adds the records of the WAL tab's selected unmatched frames to the chosen table.</summary>
+    public async Task AddSelectedWalFramesToTableAsync()
+    {
+        if (Project is null || WalTab is null || _session is null || IsLoading) return;
+        var (session, project, walTab) = (_session, Project, WalTab);
+        var frames = walTab.SelectedUnmatchedFrameNumbers;
+        if (walTab.AssignTable?.Name is not { } table || frames.Count == 0) return;
+
+        BeginBusy();
+        try
+        {
+            Report($"Adding records from {frames.Count} WAL frame{(frames.Count == 1 ? "" : "s")} to {table}…");
+            var result = await InBackground(() => session.AddWalFramesToTable(project, walTab.WalFile, frames, table));
+            var added = frames.Except(result.Rejected.Select(r => r.Frame)).ToList();
+            int inserted = result.Inserted;
+            var status = new List<string>();
+            if (added.Count > 0)
+                status.Add($"{inserted} record{(inserted == 1 ? "" : "s")} added to {table} from WAL frame{(added.Count == 1 ? "" : "s")} " +
+                           string.Join(", ", added) + (inserted == 0 ? " (all were already live or recovered)" : ""));
+            if (result.TypeMismatches > 0)
+                status.Add($"{result.TypeMismatches} value{(result.TypeMismatches == 1 ? "" : "s")} of a type {table}'s columns wouldn't hold");
+            foreach (var (frame, reason) in result.Rejected)
+                status.Add($"frame {frame} not added: {reason}");
+            StatusText = string.Join("  ·  ", status);
+            await RefreshWalMatchStateAsync();
+            await UpdateRowStatesAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Couldn't add the WAL frames' records to {table}: {ex.Message}";
+        }
+        finally
+        {
+            EndBusy();
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────

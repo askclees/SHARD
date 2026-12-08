@@ -4,11 +4,15 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows.Input;
 using ReactiveUI;
 using SHARD.Controls;
+using SHARD.Core.Journal;
 using SHARD.Core.Pages;
 using SHARD.Core.Schema;
+using SHARD.Core.Search;
+using SHARD.Core.WAL;
 
 namespace SHARD.ViewModels;
 
@@ -18,6 +22,13 @@ public sealed class SearchViewModel : ViewModelBase
     private readonly Func<uint, Core.Pages.SqlitePage?> _readPage;
     private readonly Func<uint, string?> _getTableName;
     private readonly Func<string, TableSchema?> _getTableSchema;
+    private readonly Func<int> _getPageSize;
+    private readonly Func<WalFile?> _getWal;
+    private readonly Func<RollbackJournalFile?> _getJournal;
+
+    // Bumped by each search and by Clear, so a search that finishes after the database was
+    // closed or another search started doesn't show its stale results
+    private int _searchGeneration;
 
     // ── Input ─────────────────────────────────────────────────────────────────
 
@@ -26,6 +37,39 @@ public sealed class SearchViewModel : ViewModelBase
     {
         get => _pattern;
         set => this.RaiseAndSetIfChanged(ref _pattern, value);
+    }
+
+    private bool _ignoreCase;
+    /// <summary>Match letters regardless of case. Off by default, so a pattern matches
+    /// exactly what was typed.</summary>
+    public bool IgnoreCase
+    {
+        get => _ignoreCase;
+        set => this.RaiseAndSetIfChanged(ref _ignoreCase, value);
+    }
+
+    private bool _searchDatabase = true;
+    /// <summary>Search the database file's pages.</summary>
+    public bool SearchDatabase
+    {
+        get => _searchDatabase;
+        set => this.RaiseAndSetIfChanged(ref _searchDatabase, value);
+    }
+
+    private bool _searchWal = true;
+    /// <summary>Search every frame of the loaded WAL, if there is one.</summary>
+    public bool SearchWal
+    {
+        get => _searchWal;
+        set => this.RaiseAndSetIfChanged(ref _searchWal, value);
+    }
+
+    private bool _searchJournal = true;
+    /// <summary>Search every record of the loaded rollback journal, if there is one.</summary>
+    public bool SearchJournal
+    {
+        get => _searchJournal;
+        set => this.RaiseAndSetIfChanged(ref _searchJournal, value);
     }
 
     // ── State ─────────────────────────────────────────────────────────────────
@@ -99,19 +143,26 @@ public sealed class SearchViewModel : ViewModelBase
         IReadOnlyList<PageListEntryViewModel> pages,
         Func<uint, Core.Pages.SqlitePage?> readPage,
         Func<uint, string?> getTableName,
-        Func<string, TableSchema?> getTableSchema)
+        Func<string, TableSchema?> getTableSchema,
+        Func<int> getPageSize,
+        Func<WalFile?> getWal,
+        Func<RollbackJournalFile?> getJournal)
     {
         _pages          = pages;
         _readPage       = readPage;
         _getTableName   = getTableName;
         _getTableSchema = getTableSchema;
-        SearchCommand   = ReactiveCommand.Create(RunSearch);
+        _getPageSize    = getPageSize;
+        _getWal         = getWal;
+        _getJournal     = getJournal;
+        SearchCommand   = ReactiveCommand.CreateFromTask(RunSearchAsync);
     }
 
     // ── Search ────────────────────────────────────────────────────────────────
 
-    private void RunSearch()
+    private async Task RunSearchAsync()
     {
+        int generation = ++_searchGeneration;
         Results.Clear();
         SelectedGroup = null;
         ErrorMessage  = null;
@@ -127,7 +178,7 @@ public sealed class SearchViewModel : ViewModelBase
         Regex regex;
         try
         {
-            regex = new Regex(_pattern, RegexOptions.Compiled);
+            regex = BuildRegex(_pattern, _ignoreCase);
         }
         catch (ArgumentException ex)
         {
@@ -138,10 +189,52 @@ public sealed class SearchViewModel : ViewModelBase
             return;
         }
 
-        foreach (var pageVm in _pages)
+        // Read what to search on the UI thread; the search itself runs in the background
+        var pageNumbers = _searchDatabase ? _pages.Select(p => p.PageNumber).ToList() : [];
+        var wal         = _searchWal ? _getWal() : null;
+        var journal     = _searchJournal ? _getJournal() : null;
+        int pageSize    = _getPageSize();
+
+        Summary = "Searching…";
+        List<SearchPageGroupViewModel> groups;
+        try
         {
-            var page = _readPage(pageVm.PageNumber);
-            if (page is null) continue;
+            groups = await Task.Run(() => Search(regex, pageNumbers, pageSize, wal, journal));
+        }
+        catch (Exception ex) when (generation == _searchGeneration)
+        {
+            ErrorMessage = $"Search failed: {ex.Message}";
+            HasSearched  = true;
+            HasResults   = false;
+            Summary      = "";
+            return;
+        }
+        catch
+        {
+            return; // the database was closed or another search started
+        }
+        if (generation != _searchGeneration) return;
+
+        foreach (var group in groups) Results.Add(group);
+        HasSearched = true;
+        HasResults  = Results.Count > 0;
+        Summary     = HasResults ? DescribeResults(Results) : "";
+    }
+
+    private List<SearchPageGroupViewModel> Search(
+        Regex regex, List<uint> pageNumbers, int pageSize, WalFile? wal, RollbackJournalFile? journal)
+    {
+        var targets = pageNumbers
+            .Select(n => _readPage(n))
+            .OfType<SqlitePage>()
+            .Select(page => SearchTarget.ForDatabasePage(page, pageSize));
+        if (wal is not null)     targets = targets.Concat(SearchTarget.ForWal(wal));
+        if (journal is not null) targets = targets.Concat(SearchTarget.ForJournal(journal));
+
+        var groups = new List<SearchPageGroupViewModel>();
+        foreach (var target in targets)
+        {
+            var page = target.Page;
             var data = page.Data;
             if (data is not { Length: > 0 }) continue;
 
@@ -150,7 +243,7 @@ public sealed class SearchViewModel : ViewModelBase
             var matches = regex.Matches(text);
             if (matches.Count == 0) continue;
 
-            var tableName = _getTableName(pageVm.PageNumber);
+            var tableName = _getTableName(target.PageNumber);
             var schema    = tableName is not null ? _getTableSchema(tableName) : null;
             var tlp       = page as TableBTreeLeafPage;
 
@@ -172,30 +265,54 @@ public sealed class SearchViewModel : ViewModelBase
                         context = $"Row {rowId} · {fieldLabel}";
                     }
                 }
-                hits.Add(new SearchHitViewModel(m.Index, m.Length, data, context));
+                // A WAL or journal hit also gives where it is in that file
+                long? fileOffset = target.Source == SearchSource.Database ? null : target.DataFileOffset + m.Index;
+                hits.Add(new SearchHitViewModel(m.Index, m.Length, data, context, fileOffset));
             }
 
-            Results.Add(new SearchPageGroupViewModel(pageVm.PageNumber, data, hits, tableName));
+            groups.Add(new SearchPageGroupViewModel(target, data, hits, tableName));
         }
+        return groups;
+    }
 
-        HasSearched = true;
-        HasResults  = Results.Count > 0;
+    /// <summary>"12 matches across 5 pages: 3 database pages, 2 WAL frames".</summary>
+    private static string DescribeResults(IReadOnlyCollection<SearchPageGroupViewModel> groups)
+    {
+        int totalHits = groups.Sum(g => g.Hits.Count);
+        string summary = $"{totalHits} match{(totalHits == 1 ? "" : "es")} across {Plural(groups.Count, "page")}";
 
-        if (HasResults)
+        var bySource = groups.GroupBy(g => g.Source).OrderBy(g => g.Key).ToList();
+        if (bySource.Count == 1 && bySource[0].Key == SearchSource.Database) return summary;
+
+        var parts = bySource.Select(g => g.Key switch
         {
-            int totalHits = Results.Sum(g => g.Hits.Count);
-            Summary = $"{totalHits} match{(totalHits == 1 ? "" : "es")} across {Results.Count} page{(Results.Count == 1 ? "" : "s")}";
-        }
-        else
-        {
-            Summary = "";
-        }
+            SearchSource.Wal     => Plural(g.Count(), "WAL frame"),
+            SearchSource.Journal => Plural(g.Count(), "journal record"),
+            _                    => Plural(g.Count(), "database page"),
+        });
+        return $"{summary}: {string.Join(", ", parts)}";
+
+        static string Plural(int n, string noun) => $"{n} {noun}{(n == 1 ? "" : "s")}";
+    }
+
+    /// <summary>
+    /// Builds the search regex. Page bytes are searched as Latin-1 text, so ignoring case
+    /// folds ASCII letters and the Latin-1 accented letters (À–Þ with à–þ). It's
+    /// culture-invariant so results don't depend on the machine's locale. Letters written as
+    /// hex escapes fold too: with case ignored, <c>\x41</c> matches both 'A' and 'a'.
+    /// </summary>
+    public static Regex BuildRegex(string pattern, bool ignoreCase)
+    {
+        var options = RegexOptions.Compiled;
+        if (ignoreCase) options |= RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        return new Regex(pattern, options);
     }
 
     // ── Reset ─────────────────────────────────────────────────────────────────
 
     public void Clear()
     {
+        _searchGeneration++;
         Results.Clear();
         SelectedGroup = null;
         ErrorMessage  = null;
