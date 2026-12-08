@@ -1488,6 +1488,9 @@ public sealed class MainWindowViewModel : ViewModelBase
         {
             Report("Saving project…");
             await InBackground(() => project.SaveTo(folderPath));
+            // Saving moves the shadow database into the project folder and deletes the temporary
+            // one, which the Query tab would otherwise go on opening (SQLite error 14)
+            QueryTab.SetShadowDatabasePath(project.ShadowDatabasePath);
             this.RaisePropertyChanged(nameof(ProjectFolderPath));
             StatusText = $"Project saved to {folderPath}";
         }
