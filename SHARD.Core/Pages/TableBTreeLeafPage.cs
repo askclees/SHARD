@@ -19,7 +19,26 @@ public sealed class TableBTreeLeafPage : BTreeLeafPage
     public List<BTreeLeafCell> AnnotatedCells { get; } = new();
     public List<(ushort Pointer, string Error)> DeletedCellParseErrors { get; } = new();
     public List<PageFreeBlock> FreeBlocks { get; } = new();
+    /// <summary>
+    /// The gap between the end of the cell pointer array and the start of the cell content area,
+    /// where SQLite allocates new cells. Normally one region; on a damaged page, live cells or
+    /// freeblocks found inside it are left out, which can split it.
+    /// </summary>
     public List<PageUnallocatedRegion> UnallocatedRegions { get; } = new();
+    /// <summary>
+    /// Space in the cell content area (from its start to the end of the usable page, less the
+    /// reserved bytes) that is neither a live cell nor a freeblock. SQLite doesn't record where
+    /// these are, only the total of the small ones (the header's fragmented byte count): a gap
+    /// of 1-3 bytes is a fragment (see <see cref="IsFragment"/>); a larger one is unaccounted
+    /// for, and may mean a damaged freeblock chain or page.
+    /// </summary>
+    public List<PageUnallocatedRegion> ContentAreaGaps { get; } = new();
+    /// <summary>
+    /// Every gap on the page not covered by a live cell: before the first cell, between cells, and
+    /// after the last one to the end of the page. This is the space carving scans and the
+    /// unexplained-byte counts cover; it includes freeblocks, fragments and unallocated space.
+    /// </summary>
+    public List<PageUnallocatedRegion> FreeSpaceRegions { get; } = new();
 
     private readonly TextEncoding _encoding;
 
@@ -54,8 +73,17 @@ public sealed class TableBTreeLeafPage : BTreeLeafPage
             DeletedCells = ExtractDeletedCells(data, DeletedCellPointers, encoding);
         }
         FreeBlocks = MapFreeList(data);
-        UnallocatedRegions = MapUnallocatedSpace(data, HeaderOffset);
+        FreeSpaceRegions = MapFreeSpace(data, HeaderOffset);
+        (UnallocatedRegions, ContentAreaGaps) = MapUnallocatedAndGaps(data);
     }
+
+    /// <summary>Whether a <see cref="ContentAreaGaps"/> entry is small enough (1-3 bytes) to be a
+    /// fragment rather than a freeblock, which needs at least 4.</summary>
+    public static bool IsFragment(PageUnallocatedRegion gap) => gap.Size < 4;
+
+    /// <summary>The bytes in fragments found on the page, to compare with the header's
+    /// <see cref="BTreePage.FragmentedFreeBytes"/>.</summary>
+    public int LocatedFragmentBytes => ContentAreaGaps.Where(IsFragment).Sum(g => g.Size);
 
     private List<BTreeLeafCell> ExtractDeletedCells(byte[] data, List<ushort> deletedCellPointers, TextEncoding encoding)
     {
@@ -85,7 +113,7 @@ public sealed class TableBTreeLeafPage : BTreeLeafPage
         return ExtractFreeBlock(data, this.FirstFreeblock);
     }
 
-    private List<PageUnallocatedRegion> MapUnallocatedSpace(byte[] data, int headerOffset = 0)
+    private List<PageUnallocatedRegion> MapFreeSpace(byte[] data, int headerOffset = 0)
     {
         List<PageUnallocatedRegion> retVal = new();
         int headerSize = headerOffset + 8 + (Cells.Count * 2);
@@ -125,6 +153,43 @@ public sealed class TableBTreeLeafPage : BTreeLeafPage
     }
 
     
+    /// <summary>
+    /// Splits the page's space outside the header and pointer array: <see cref="UnallocatedRegions"/>
+    /// up to the cell content area start, and <see cref="ContentAreaGaps"/> from there to the end
+    /// of the usable page, each leaving out live cells and freeblocks. Every bound is clamped to
+    /// the page, so a corrupt header can't produce a range outside it.
+    /// </summary>
+    private (List<PageUnallocatedRegion> Unallocated, List<PageUnallocatedRegion> Gaps) MapUnallocatedAndGaps(byte[] data)
+    {
+        int usableEnd    = Math.Clamp(PageSize - ReservedBytes, 0, data.Length);
+        int pointerEnd   = Math.Clamp(HeaderOffset + 8 + CellPointers.Length * 2, 0, usableEnd);
+        int contentStart = Math.Clamp(CellContentAreaStart == 0 ? 65536 : CellContentAreaStart, pointerEnd, usableEnd);
+
+        var covered = Cells.Select(c => (Start: c.PageOffset, End: c.PageOffset + c.CellByteLengthOnPage))
+            .Concat(FreeBlocks.Select(f => (Start: (int)f.PageOffset, End: (int)(f.PageOffset + f.BlockSize))))
+            .OrderBy(r => r.Start)
+            .ToList();
+
+        return (Uncovered(data, pointerEnd, contentStart, covered), Uncovered(data, contentStart, usableEnd, covered));
+    }
+
+    /// <summary>The parts of [<paramref name="start"/>, <paramref name="end"/>) outside every range in
+    /// <paramref name="covered"/> (sorted by start; ranges may overlap or run outside the bounds).</summary>
+    private List<PageUnallocatedRegion> Uncovered(byte[] data, int start, int end, List<(int Start, int End)> covered)
+    {
+        var regions = new List<PageUnallocatedRegion>();
+        int pos = start;
+        foreach (var (cStart, cEnd) in covered)
+        {
+            if (cStart >= end) break;
+            if (cEnd <= pos) continue;
+            if (cStart > pos) regions.Add(MapRegion(data[pos..cStart], pos));
+            pos = Math.Max(pos, cEnd);
+        }
+        if (pos < end) regions.Add(MapRegion(data[pos..end], pos));
+        return regions;
+    }
+
     private PageUnallocatedRegion MapRegion(ReadOnlySpan<byte> data, int startOffset)
     {
         int nonzeroBytes = 0;
@@ -288,18 +353,18 @@ public sealed class TableBTreeLeafPage : BTreeLeafPage
     public ResidualCount Residual(PageUnallocatedRegion region) =>
         ResidualBytes.Count(Data, region.Offset, region.End, ExplainedRanges().ToList());
 
-    /// <summary>The total of <see cref="Residual(PageUnallocatedRegion)"/> over every unallocated region.</summary>
-    public ResidualCount UnallocatedResidual()
+    /// <summary>The total of <see cref="Residual(PageUnallocatedRegion)"/> over every free-space region.</summary>
+    public ResidualCount FreeSpaceResidual()
     {
         var explained = ExplainedRanges().ToList();
         var total = new ResidualCount(0, 0);
-        foreach (var region in UnallocatedRegions)
+        foreach (var region in FreeSpaceRegions)
             total += ResidualBytes.Count(Data, region.Offset, region.End, explained);
         return total;
     }
 
     /// <summary>
-    /// Scans unallocated regions on this page for deleted records, using
+    /// Scans the free-space regions on this page for deleted records, using
     /// <paramref name="recordStructure"/> for schema-driven validation.
     /// Slides through each region byte-by-byte (skipping zero runs), jumping
     /// past already-known cells by their exact size. Results are stored in
@@ -311,7 +376,7 @@ public sealed class TableBTreeLeafPage : BTreeLeafPage
         var knownOffsets = new HashSet<int>(DeletedCells.Select(c => c.PageOffset));
         var knownSizes   = DeletedCells.ToDictionary(c => c.PageOffset, c => c.CellByteLengthOnPage);
 
-        foreach (var region in UnallocatedRegions)
+        foreach (var region in FreeSpaceRegions)
         {
             if (region.NonZeroBytes <= 1) continue;
 
@@ -346,7 +411,7 @@ public sealed class TableBTreeLeafPage : BTreeLeafPage
             }
         }
 
-        // Second pass: at the end of every known cell that touches an unallocated
+        // Second pass: at the end of every known cell that touches a free-space
         // region, attempt template recovery for records whose first 4 bytes were
         // overwritten by a freeblock header (common when all cells on a page are
         // deleted and SQLite merges adjacent freeblocks).  Repeat until stable.
@@ -371,7 +436,7 @@ public sealed class TableBTreeLeafPage : BTreeLeafPage
             {
                 int startPos = cell.PageOffset + cell.CellByteLengthOnPage;
 
-                var region = UnallocatedRegions.FirstOrDefault(
+                var region = FreeSpaceRegions.FirstOrDefault(
                     r => startPos >= r.Offset && startPos < r.Offset + r.Size);
                 if (region == null) continue;
 

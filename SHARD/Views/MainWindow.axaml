@@ -1020,6 +1020,48 @@
                                             </Grid>
                                         </TabItem>
 
+                                        <!-- Tab 7: Fragmented bytes and unaccounted gaps in the cell content area -->
+                                        <TabItem Header="{Binding SelectedPageDetail.FragmentsTabHeader}">
+                                            <Grid>
+                                                <TextBlock IsVisible="{Binding SelectedPageDetail.HasContentAreaGaps,
+                                                                       Converter={x:Static conv:BoolConverters.Not}}"
+                                                           Text="No fragmented bytes or unaccounted gaps in the cell content area"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           Opacity="0.35"
+                                                           FontSize="12"
+                                                           TextWrapping="Wrap"
+                                                           MaxWidth="260"
+                                                           TextAlignment="Center" />
+                                                <ScrollViewer IsVisible="{Binding SelectedPageDetail.HasContentAreaGaps}"
+                                                              VerticalScrollBarVisibility="Auto"
+                                                              HorizontalScrollBarVisibility="Disabled">
+                                                    <ItemsControl ItemsSource="{Binding SelectedPageDetail.ContentAreaGapSections}"
+                                                                  Margin="14,10">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:UnallocatedRegionSectionViewModel">
+                                                                <Expander Header="{Binding Header}"
+                                                                          IsExpanded="False"
+                                                                          Expanded="OnUnallocatedRegionSectionExpanded"
+                                                                          Margin="0,2,0,0">
+                                                                    <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
+                                                                            <ItemsControl.ItemTemplate>
+                                                                                <DataTemplate x:DataType="vm:InfoRow">
+                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
+                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
+                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
+                                                                                    </Grid>
+                                                                                </DataTemplate>
+                                                                            </ItemsControl.ItemTemplate>
+                                                                        </ItemsControl>
+                                                                </Expander>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </ScrollViewer>
+                                            </Grid>
+                                        </TabItem>
+
                                     </TabControl>
 
                                     <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
@@ -1986,6 +2028,29 @@
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
+                                                        <!-- Fragmented bytes and unaccounted gaps in the cell content area -->
+                                                        <ItemsControl ItemsSource="{Binding WalTab.SelectedFrameDetail.ContentAreaGapSections}"
+                                                                      IsVisible="{Binding WalTab.SelectedFrameDetail.HasContentAreaGaps}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:UnallocatedRegionSectionViewModel">
+                                                                    <Expander Header="{Binding Header}"
+                                                                              IsExpanded="False"
+                                                                              Expanded="OnWalUnallocatedRegionSectionExpanded"
+                                                                              Margin="0,2,0,0">
+                                                                        <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
+                                                                            <ItemsControl.ItemTemplate>
+                                                                                <DataTemplate x:DataType="vm:InfoRow">
+                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
+                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
+                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
+                                                                                    </Grid>
+                                                                                </DataTemplate>
+                                                                            </ItemsControl.ItemTemplate>
+                                                                        </ItemsControl>
+                                                                    </Expander>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
                                                     </StackPanel>
                                                 </ScrollViewer>
                                             </TabItem>
@@ -2347,6 +2412,29 @@
                                                         </ItemsControl>
                                                         <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordDetail.UnallocatedRegionSections}"
                                                                       IsVisible="{Binding JournalTab.SelectedRecordDetail.HasUnallocatedRegions}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:UnallocatedRegionSectionViewModel">
+                                                                    <Expander Header="{Binding Header}"
+                                                                              IsExpanded="False"
+                                                                              Expanded="OnJournalUnallocatedRegionSectionExpanded"
+                                                                              Margin="0,2,0,0">
+                                                                        <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
+                                                                            <ItemsControl.ItemTemplate>
+                                                                                <DataTemplate x:DataType="vm:InfoRow">
+                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
+                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
+                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
+                                                                                    </Grid>
+                                                                                </DataTemplate>
+                                                                            </ItemsControl.ItemTemplate>
+                                                                        </ItemsControl>
+                                                                    </Expander>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <!-- Fragmented bytes and unaccounted gaps in the cell content area -->
+                                                        <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordDetail.ContentAreaGapSections}"
+                                                                      IsVisible="{Binding JournalTab.SelectedRecordDetail.HasContentAreaGaps}">
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate x:DataType="vm:UnallocatedRegionSectionViewModel">
                                                                     <Expander Header="{Binding Header}"

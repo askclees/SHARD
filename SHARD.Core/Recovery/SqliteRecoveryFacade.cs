@@ -52,8 +52,8 @@ public sealed record RowInfo(long RowId, uint PageNumber, int CellOffset, IReadO
 
 /// <summary>
 /// Non-zero bytes left unexplained on one page after recovery (see <see cref="SqliteRecoveryFacade.GetPageResiduals"/>).
-/// <paramref name="Area"/> is <c>"unallocated"</c> for a table leaf page, where only the space no
-/// live row uses is counted, or <c>"page"</c> for a page carved as a whole by the orphan-page
+/// <paramref name="Area"/> is <c>"free_space"</c> for a table leaf page, where only the space no
+/// live row uses is counted (unallocated space, freeblocks and fragments), or <c>"page"</c> for a page carved as a whole by the orphan-page
 /// carver. <paramref name="TableName"/> is the owning table, or for an orphan page the table(s) its
 /// carved records matched (null if none).
 /// </summary>
@@ -195,7 +195,7 @@ public static class SqliteRecoveryFacade
     }
 
     /// <summary>
-    /// For each table leaf page, its unallocated space's non-zero bytes and how many of them in-tree
+    /// For each table leaf page, its free space's non-zero bytes (everything outside the live cells) and how many of them in-tree
     /// recovery (deleted-pointer, carving and freeblock recovery) leaves unexplained. With
     /// <paramref name="orphanCarveMode"/>, also runs the read-only orphan-page carve (as
     /// <see cref="CarveUnknownPages"/>) and adds each scanned page holding non-zero data, counted
@@ -219,10 +219,10 @@ public static class SqliteRecoveryFacade
                 if (database.ReadPage(pageNumber) is not TableBTreeLeafPage page) continue;
                 page.CarveDeletedCells(structure);
                 page.CarveFreeblockCells(structure);
-                var count = page.UnallocatedResidual();
+                var count = page.FreeSpaceResidual();
                 if (count.NonZeroBytes == 0) continue;
                 int recovered = page.DeletedCells.Count + page.CarvedCells.Count + page.FreeblockCells.Count;
-                results.Add(new PageResidualInfo(pageNumber, page.PageType.ToString(), master.Name, "unallocated",
+                results.Add(new PageResidualInfo(pageNumber, page.PageType.ToString(), master.Name, "free_space",
                     recovered, count.NonZeroBytes, count.UnexplainedNonZeroBytes));
             }
         }

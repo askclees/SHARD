@@ -48,6 +48,7 @@ public sealed class PageViewModel : ViewModelBase
         this.RaisePropertyChanged(nameof(PageHighlights));
         this.RaisePropertyChanged(nameof(Summary));
         foreach (var section in UnallocatedRegionSections) section.Refresh();
+        foreach (var section in ContentAreaGapSections) section.Refresh();
     }
 
     /// <summary>
@@ -92,6 +93,10 @@ public sealed class PageViewModel : ViewModelBase
     public IReadOnlyList<UnallocatedRegionSectionViewModel> UnallocatedRegionSections { get; }
     public bool HasUnallocatedRegions => UnallocatedRegionSections.Count > 0;
 
+    // ── Fragmented-byte and unaccounted-gap expanders (table leaf pages only)
+    public IReadOnlyList<UnallocatedRegionSectionViewModel> ContentAreaGapSections { get; }
+    public bool HasContentAreaGaps => ContentAreaGapSections.Count > 0;
+
     // ── Recovered cell expanders (carved / freeblock / annotated) ────────
     public ObservableCollection<RemovableCellSectionViewModel> CarvedCellSections      { get; } = [];
     public ObservableCollection<RemovableCellSectionViewModel> FreeblockCellSections   { get; } = [];
@@ -110,6 +115,9 @@ public sealed class PageViewModel : ViewModelBase
     public string UnallocatedTabHeader => UnallocatedRegionSections.Count > 0
         ? $"Unallocated ({UnallocatedRegionSections.Count})"
         : "Unallocated";
+    public string FragmentsTabHeader => ContentAreaGapSections.Count > 0
+        ? $"Fragmented Bytes ({ContentAreaGapSections.Count})"
+        : "Fragmented Bytes";
 
     public string RecoveredTabHeader
     {
@@ -178,6 +186,13 @@ public sealed class PageViewModel : ViewModelBase
                 urSections.Add(new UnallocatedRegionSectionViewModel(tlp.UnallocatedRegions[i], i, tlp.Residual));
             UnallocatedRegionSections = urSections;
 
+            int fragments = 0, gaps = 0;
+            ContentAreaGapSections = tlp.ContentAreaGaps
+                .Select(g => TableBTreeLeafPage.IsFragment(g)
+                    ? new UnallocatedRegionSectionViewModel(g, fragments++, tlp.Residual, "Fragmented bytes")
+                    : new UnallocatedRegionSectionViewModel(g, gaps++, tlp.Residual, "Unaccounted gap"))
+                .ToList();
+
             PopulateRecoveredSections(tlp);
         }
         else if (page is IndexBTreeLeafPage ilp)
@@ -189,6 +204,7 @@ public sealed class PageViewModel : ViewModelBase
             DeletedCellSections       = [];
             FreeBlockSections         = [];
             UnallocatedRegionSections = [];
+            ContentAreaGapSections    = [];
         }
         else
         {
@@ -196,6 +212,7 @@ public sealed class PageViewModel : ViewModelBase
             DeletedCellSections       = [];
             FreeBlockSections         = [];
             UnallocatedRegionSections = [];
+            ContentAreaGapSections    = [];
         }
 
         for (int i = 0; i < page.CarvedRecoveredCells.Count; i++)
@@ -267,7 +284,7 @@ public sealed class PageViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// How many non-zero bytes recovery has explained: in a table leaf page's unallocated space,
+    /// How many non-zero bytes recovery has explained: in a table leaf page's free space,
     /// or over the whole page when cells were carved from it as a whole. Empty when there is
     /// nothing to report.
     /// </summary>
@@ -285,9 +302,9 @@ public sealed class PageViewModel : ViewModelBase
         }
         else if (page is TableBTreeLeafPage tlp)
         {
-            var count = tlp.UnallocatedResidual();
+            var count = tlp.FreeSpaceResidual();
             if (count.NonZeroBytes == 0) return "";
-            sb.AppendLine("Unallocated space after recovery:");
+            sb.AppendLine("Free space after recovery:");
             sb.AppendLine($"Non-zero bytes   : {count.NonZeroBytes}");
             sb.AppendLine($"Explained        : {count.ExplainedNonZeroBytes}");
             sb.AppendLine($"Unexplained      : {count.UnexplainedNonZeroBytes}");
@@ -346,11 +363,25 @@ public sealed class PageViewModel : ViewModelBase
         uint cca = bp.CellContentAreaStart == 0 ? 65536u : bp.CellContentAreaStart;
         sb.AppendLine($"Cell Content At  : {cca} (0x{cca:X4})");
         sb.AppendLine($"Fragmented Bytes : {bp.FragmentedFreeBytes}");
+        if (page is TableBTreeLeafPage leaf)
+        {
+            // Where the fragmented bytes are, found by looking at the page, against the header's count.
+            int places  = leaf.ContentAreaGaps.Count(TableBTreeLeafPage.IsFragment);
+            int located = leaf.LocatedFragmentBytes;
+            if (places > 0 || bp.FragmentedFreeBytes > 0)
+                sb.AppendLine($"  Located        : {located} in {places} place{(places == 1 ? "" : "s")}"
+                    + (located == bp.FragmentedFreeBytes ? "" : $" (not the header's {bp.FragmentedFreeBytes})"));
+        }
         if (bp is BTreeInteriorPage ip)
             sb.AppendLine($"Rightmost Ptr    : {ip.RightmostPointer}");
 
         if (page is TableBTreeLeafPage tlp)
+        {
             sb.AppendLine($"Freeblocks       : {tlp.FreeBlocks.Count}");
+            var unaccounted = tlp.ContentAreaGaps.Where(g => !TableBTreeLeafPage.IsFragment(g)).ToList();
+            if (unaccounted.Count > 0)
+                sb.AppendLine($"Unaccounted gaps : {unaccounted.Count} ({unaccounted.Sum(g => g.Size)} bytes)");
+        }
 
         return sb.ToString();
     }
@@ -375,6 +406,26 @@ public sealed class PageViewModel : ViewModelBase
         _                             => $"invalid type 0x{e.TypeByte:X2}; parent {e.ParentPage}",
     } + (e.ParentPage != 0 && e.Type is PointerMapEntryType.RootPage or PointerMapEntryType.FreePage
         ? $" (parent {e.ParentPage}, normally 0)" : "");
+
+    /// <summary>Highlights <paramref name="region"/>, leaving out the parts recovered records cover
+    /// (<paramref name="recoveredRanges"/>, sorted by start), which get their own highlights.</summary>
+    private static void AddRegionHighlights(List<HexHighlight> list, PageUnallocatedRegion region,
+        List<(int Start, int End)> recoveredRanges, Color colour, string label)
+    {
+        if (region.Size <= 0) return;
+        int pos = region.Offset;
+        int regionEnd = region.Offset + region.Size;
+        foreach (var (rStart, rEnd) in recoveredRanges)
+        {
+            if (rStart >= regionEnd) break;
+            if (rEnd <= pos) continue;
+            if (pos < rStart)
+                list.Add(new HexHighlight(pos, rStart - pos, colour, label));
+            pos = Math.Max(pos, rEnd);
+        }
+        if (pos < regionEnd)
+            list.Add(new HexHighlight(pos, regionEnd - pos, colour, label));
+    }
 
     private static IReadOnlyList<HexHighlight> BuildPageHighlights(SqlitePage page)
     {
@@ -510,22 +561,18 @@ public sealed class PageViewModel : ViewModelBase
                 .ToList();
 
             for (int i = 0; i < tlpFb.UnallocatedRegions.Count; i++)
-            {
-                var region = tlpFb.UnallocatedRegions[i];
-                if (region.Size <= 0) continue;
+                AddRegionHighlights(list, tlpFb.UnallocatedRegions[i], recoveredRanges, unallocColour, $"Unallocated Region {i}");
 
-                int pos = region.Offset;
-                int regionEnd = region.Offset + region.Size;
-                foreach (var (rStart, rEnd) in recoveredRanges)
-                {
-                    if (rStart >= regionEnd) break;
-                    if (rEnd <= pos) continue;
-                    if (pos < rStart)
-                        list.Add(new HexHighlight(pos, rStart - pos, unallocColour, $"Unallocated Region {i}"));
-                    pos = Math.Max(pos, rEnd);
-                }
-                if (pos < regionEnd)
-                    list.Add(new HexHighlight(pos, regionEnd - pos, unallocColour, $"Unallocated Region {i}"));
+            // Fragmented bytes and unaccounted gaps in the cell content area
+            var fragmentColour = Color.FromRgb(150, 150, 150);
+            var gapColour      = Color.FromRgb(220,  70, 130);
+            int fragmentIndex = 0, gapIndex = 0;
+            foreach (var gap in tlpFb.ContentAreaGaps)
+            {
+                if (TableBTreeLeafPage.IsFragment(gap))
+                    AddRegionHighlights(list, gap, recoveredRanges, fragmentColour, $"Fragmented bytes {fragmentIndex++}");
+                else
+                    AddRegionHighlights(list, gap, recoveredRanges, gapColour, $"Unaccounted gap {gapIndex++}");
             }
 
             // Deleted cells (via removed cell pointers) — layered on top of unallocated

@@ -174,7 +174,7 @@ public class RecoveryApiTests
 
         var withoutCarve = JsonDocument.Parse(RecoveryApi.GetPageResiduals(handle, null, null));
         Assert.All(withoutCarve.RootElement.GetProperty("data").EnumerateArray(),
-            p => Assert.Equal("unallocated", p.GetProperty("area").GetString()));
+            p => Assert.Equal("free_space", p.GetProperty("area").GetString()));
     }
 
     [Fact]

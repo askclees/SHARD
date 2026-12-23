@@ -66,7 +66,7 @@ public class SqliteRecoveryFacadeTests
         Assert.NotEmpty(residuals);
         Assert.All(residuals, r =>
         {
-            Assert.Equal("unallocated", r.Area);
+            Assert.Equal("free_space", r.Area);
             Assert.Equal("BTreeLeafTable", r.Type);
             Assert.Equal("moz_places", r.TableName);
             Assert.InRange(r.UnexplainedNonZeroBytes, 0, r.NonZeroBytes);

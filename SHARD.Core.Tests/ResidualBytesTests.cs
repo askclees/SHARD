@@ -156,7 +156,7 @@ public class ResidualBytesTests : IDisposable
 
         page.AnnotatedCells.Add(DeletedRecordParser.RecoverBTreeLeafRecord(page.Data, 350, TextEncoding.Utf8).Cell!);
 
-        Assert.Equal(0, page.UnallocatedResidual().UnexplainedNonZeroBytes);
+        Assert.Equal(0, page.FreeSpaceResidual().UnexplainedNonZeroBytes);
     }
 
     [Fact]
@@ -166,7 +166,7 @@ public class ResidualBytesTests : IDisposable
 
         page.CarvedRecoveredCells.Add(DeletedRecordParser.RecoverBTreeLeafRecord(page.Data, 350, TextEncoding.Utf8).Cell!);
 
-        Assert.Equal(0, page.UnallocatedResidual().UnexplainedNonZeroBytes);
+        Assert.Equal(0, page.FreeSpaceResidual().UnexplainedNonZeroBytes);
     }
 
     [Fact]
@@ -179,13 +179,13 @@ public class ResidualBytesTests : IDisposable
             .Put(PageSize - reserved, Enumerable.Repeat((byte)0xEE, reserved).ToArray());
         var page = builder.Build(reserved);
 
-        var total = page.UnallocatedResidual();
+        var total = page.FreeSpaceResidual();
         Assert.Equal(1 + reserved, total.NonZeroBytes); // the freeblock size byte, and the reserved bytes
         Assert.Equal(0, total.UnexplainedNonZeroBytes);
     }
 
     [Fact]
-    public void UnallocatedResidual_SumsEveryRegion()
+    public void FreeSpaceResidual_SumsEveryRegion()
     {
         var page = new PageBuilder()
             .Live(300, Cell(1, "a"))
@@ -194,8 +194,8 @@ public class ResidualBytesTests : IDisposable
             .Put(500, [0x7A, 0x7A, 0x7A]) // after the last
             .Build();
 
-        Assert.True(page.UnallocatedRegions.Count >= 2);
-        Assert.Equal(new ResidualCount(5, 5), page.UnallocatedResidual());
+        Assert.True(page.FreeSpaceRegions.Count >= 2);
+        Assert.Equal(new ResidualCount(5, 5), page.FreeSpaceResidual());
     }
 
     /// <summary>A database SQLite wrote, with deletes recovery can explain fully or partly.</summary>
@@ -219,12 +219,12 @@ public class ResidualBytesTests : IDisposable
 
         using var database = SqliteForensicDatabase.Open(db);
         var page = Assert.IsType<TableBTreeLeafPage>(database.ReadPage(2));
-        var before = page.UnallocatedResidual();
+        var before = page.FreeSpaceResidual();
         Assert.True(before.NonZeroBytes > 0);
 
         page.CarveDeletedCells(Structure);
         page.CarveFreeblockCells(Structure);
-        var after = page.UnallocatedResidual();
+        var after = page.FreeSpaceResidual();
 
         Assert.Equal(before.NonZeroBytes, after.NonZeroBytes);
         Assert.True(after.UnexplainedNonZeroBytes < before.UnexplainedNonZeroBytes,

@@ -138,8 +138,9 @@ class ShardDatabase:
 
     def page_residuals(self, orphan_carve_mode: str | None = None, tables: list[str] | None = None) -> list[dict[str, Any]]:
         """
-        Non-zero bytes recovery leaves unexplained, per page: each table leaf page's unallocated
-        space after in-tree recovery (`area` "unallocated") and, with `orphan_carve_mode`
+        Non-zero bytes recovery leaves unexplained, per page: each table leaf page's free space
+        (everything outside its live cells: unallocated space, freeblocks and fragments) after
+        in-tree recovery (`area` "free_space") and, with `orphan_carve_mode`
         ("loose" or "tight"), each page the orphan-page carver scans, counted whole (`area`
         "page"). Each dict has `pageNumber`, `type`, `tableName`, `area`, `recoveredRecords`,
         `nonZeroBytes` and `unexplainedNonZeroBytes`. Read-only.
