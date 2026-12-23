@@ -94,26 +94,6 @@ public sealed class PageViewModel : ViewModelBase
     public IReadOnlyList<UnallocatedRegionSectionViewModel> UnallocatedRegionSections { get; }
     public bool HasUnallocatedRegions => UnallocatedRegionSections.Count > 0;
 
-    /// <summary>The unallocated regions the Unallocated tab lists: all of them, or on the Pages tab
-    /// those passing the page list's unallocated filters (see <see cref="ApplyUnallocatedFilter"/>).</summary>
-    public ObservableCollection<UnallocatedRegionSectionViewModel> ShownUnallocatedSections { get; } = [];
-    public bool HasShownUnallocatedSections => ShownUnallocatedSections.Count > 0;
-
-    public string UnallocatedEmptyMessage => UnallocatedRegionSections.Count > 0
-        ? "No unallocated regions pass the current filters"
-        : "No unallocated space on this page";
-
-    /// <summary>Lists only the unallocated regions <paramref name="filter"/> passes; null lists them all.</summary>
-    public void ApplyUnallocatedFilter(Func<UnallocatedRegionSectionViewModel, bool>? filter)
-    {
-        ShownUnallocatedSections.Clear();
-        foreach (var section in UnallocatedRegionSections)
-            if (filter is null || filter(section))
-                ShownUnallocatedSections.Add(section);
-        this.RaisePropertyChanged(nameof(HasShownUnallocatedSections));
-        this.RaisePropertyChanged(nameof(UnallocatedTabHeader));
-    }
-
     // ── Fragmented-byte and unaccounted-gap expanders (table leaf pages only)
     public IReadOnlyList<UnallocatedRegionSectionViewModel> ContentAreaGapSections { get; }
     public bool HasContentAreaGaps => ContentAreaGapSections.Count > 0;
@@ -137,7 +117,7 @@ public sealed class PageViewModel : ViewModelBase
     public string CellsTabHeader       => WithCount("Cells", CellSections.Count + RecoveredCount);
     public string LiveTabHeader        => WithCount("Live", CellSections.Count);
     public string FreeBlocksTabHeader  => WithCount("Freeblocks", FreeBlockSections.Count);
-    public string UnallocatedTabHeader => WithCount("Unallocated", ShownUnallocatedSections.Count);
+    public string UnallocatedTabHeader => WithCount("Unallocated", UnallocatedRegionSections.Count);
 
     private static string WithCount(string name, int count) => count > 0 ? $"{name} ({count})" : name;
     public string FragmentsTabHeader => ContentAreaGapSections.Count > 0
@@ -253,7 +233,6 @@ public sealed class PageViewModel : ViewModelBase
             PageCarvedCellSections.Add(vm);
         }
         PageCarvedCellSections.CollectionChanged += (_, _) => OnRecoveredChanged();
-        ApplyUnallocatedFilter(null);
     }
 
     private void PopulateRecoveredSections(TableBTreeLeafPage tlp)

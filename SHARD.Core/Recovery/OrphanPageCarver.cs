@@ -204,4 +204,10 @@ public static class OrphanPageCarver
     public static ResidualCount WholePageResidual(SqlitePage page, int reservedBytes, IEnumerable<BTreeLeafCell> cells,
         IReadOnlyDictionary<uint, FreelistTrunkPage> trunks) =>
         ResidualBytes.ForWholePage(trunks.TryGetValue(page.PageNumber, out var trunk) ? trunk : page, reservedBytes, cells);
+
+    /// <summary><see cref="FreeSpace.CountWholePage"/> for a page the carver scans, reading it as a
+    /// freelist trunk when <paramref name="trunks"/> says it is one.</summary>
+    public static SpaceCount WholePageSpace(SqlitePage page, int reservedBytes, IEnumerable<BTreeLeafCell> cells,
+        IReadOnlyDictionary<uint, FreelistTrunkPage> trunks) =>
+        FreeSpace.CountWholePage(trunks.TryGetValue(page.PageNumber, out var trunk) ? trunk : page, reservedBytes, cells);
 }

@@ -211,11 +211,11 @@
 
                 <TabItem x:Name="UnallocatedTab" Header="{Binding UnallocatedTabHeader}">
                     <Grid>
-                        <TextBlock Classes="empty" Text="{Binding UnallocatedEmptyMessage}"
-                                   IsVisible="{Binding !HasShownUnallocatedSections}" />
-                        <ScrollViewer IsVisible="{Binding HasShownUnallocatedSections}"
+                        <TextBlock Classes="empty" Text="No unallocated space on this page"
+                                   IsVisible="{Binding !HasUnallocatedRegions}" />
+                        <ScrollViewer IsVisible="{Binding HasUnallocatedRegions}"
                                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl ItemsSource="{Binding ShownUnallocatedSections}" Margin="14,10"
+                            <ItemsControl ItemsSource="{Binding UnallocatedRegionSections}" Margin="14,10"
                                           ItemTemplate="{StaticResource RegionTemplate}" />
                         </ScrollViewer>
                     </Grid>
