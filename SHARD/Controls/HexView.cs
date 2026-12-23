@@ -20,24 +20,16 @@ namespace SHARD.Controls;
 ///   &lt;controls:HexView Data="{Binding MyBytes}" Highlights="{Binding MyHighlights}" /&gt;
 ///
 /// Wrap in a ScrollViewer — the control reports its full unclipped size.
-/// Click to place a cursor; drag to select a range; Ctrl+C copies selected bytes as hex.
+/// Click to place a cursor; drag, Shift+click or Shift+arrow keys to select a range; arrow keys
+/// move the cursor. Ctrl+C copies the selection as hex, or as text when it was made in the text column.
 /// </summary>
 public sealed class HexView : Control
 {
-    private const int BytesPerRow = 16;
-
-    // Column layout (monospace characters):
-    //
-    //   "XXXX  "                          →  6 chars  (offset + 2 spaces)
-    //   "XX " × 8 + " " + "XX " × 8      → 49 chars  (hex bytes, gap between groups)
-    //   " |"                              →  2 chars  (separator)
-    //   16 ASCII chars                    → 16 chars
-    //   "|"                               →  1 char   (closing pipe)
-    //   ─────────────────────────────────   74 chars total
-    private const int ColHex   = 6;
-    private const int ColSep   = 6 + 49;
-    private const int ColAscii = 6 + 49 + 2;
-    private const int TotalCols = 6 + 49 + 2 + 16 + 1;  // 74
+    // Column layout: see HexLayout.
+    private const int BytesPerRow = HexLayout.BytesPerRow;
+    private const int ColHex      = HexLayout.ColHex;
+    private const int ColAscii    = HexLayout.ColAscii;
+    private const int TotalCols   = HexLayout.TotalCols;
 
     private static readonly Typeface Mono = new("Courier New");
     private const double Em = 12.0;
@@ -252,12 +244,14 @@ public sealed class HexView : Control
 
     // ── Selection / cursor ────────────────────────────────────────────────────
 
-    private int  _selStart  = -1;
-    private int  _selEnd    = -1;
-    private bool _isDragging;
+    private int       _selStart  = -1;   // anchor: where the selection started
+    private int       _selEnd    = -1;   // the end that moves with the mouse or Shift+arrow keys
+    private HexColumn _selColumn = HexColumn.Hex;
+    private bool      _isDragging;
 
     private void ClearSelection()
     {
+        StopDrag();
         _selStart      = -1;
         _selEnd        = -1;
         CursorOffset   = -1;
@@ -278,6 +272,35 @@ public sealed class HexView : Control
         _parentSv.SetCurrentValue(ScrollViewer.OffsetProperty, new Vector(0, row * _lh));
     }
 
+    /// <summary>Scrolls the parent <see cref="ScrollViewer"/> the least distance that brings the row
+    /// containing <paramref name="byteOffset"/> fully into view.</summary>
+    private void EnsureByteVisible(int byteOffset)
+    {
+        EnsureMetrics();
+        if (_lh <= 0 || _parentSv is null) return;
+        double top    = byteOffset / BytesPerRow * _lh;
+        double offset = _parentSv.Offset.Y;
+        double height = _parentSv.Viewport.Height;
+        double target = top < offset                ? top
+                      : top + _lh > offset + height ? top + _lh - height
+                      : offset;
+        ScrollVerticallyTo(target);
+    }
+
+    /// <summary>Sets the parent <see cref="ScrollViewer"/>'s vertical offset, kept within its range,
+    /// and returns how far it actually moved.</summary>
+    private double ScrollVerticallyTo(double y)
+    {
+        if (_parentSv is null) return 0;
+        _scrollLock = null;   // programmatic scroll must not be blocked by a held lock
+        double old = _parentSv.Offset.Y;
+        double max = Math.Max(0, _parentSv.Extent.Height - _parentSv.Viewport.Height);
+        double now = Math.Clamp(y, 0, max);
+        if (now != old)
+            _parentSv.SetCurrentValue(ScrollViewer.OffsetProperty, new Vector(_parentSv.Offset.X, now));
+        return now - old;
+    }
+
     /// <summary>Moves the cursor to <paramref name="byteOffset"/> without scrolling.</summary>
     public void SetCursorOffset(int byteOffset)
     {
@@ -294,7 +317,7 @@ public sealed class HexView : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         EnsureMetrics();
-        int hit = HitTestByte(e.GetPosition(this));
+        int hit = HitTestByte(e.GetPosition(this), out var column);
 
         // Pre-lock before any focus change (OnGotFocus re-locks too, but setting
         // it here means it is always held even if GotFocus fires synchronously
@@ -305,14 +328,29 @@ public sealed class HexView : Control
         Focus();                    // ensure focus for keyboard input (right-click, etc.)
 
         if (hit < 0) return;
-        CursorOffset = hit;
 
         if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
-            _selStart   = hit;
-            _selEnd     = hit;
-            _isDragging = true;
+            // Shift+click extends the existing selection from its anchor; the cursor stays there.
+            bool extend = e.KeyModifiers.HasFlag(KeyModifiers.Shift) && _selStart >= 0;
+            if (!extend)
+            {
+                _selStart    = hit;
+                CursorOffset = hit;
+            }
+            _selEnd    = hit;
+            _selColumn = column;
+
+            // Capture so the drag keeps receiving moves (and its release) outside the control.
+            e.Pointer.Capture(this);
+            _isDragging    = true;
+            _lastDragPoint = e.GetPosition(this);
+            UpdateSelectionInfo();
             InvalidateVisual();
+        }
+        else
+        {
+            CursorOffset = hit;
         }
         e.Handled = true;
     }
@@ -331,90 +369,189 @@ public sealed class HexView : Control
         }
 
         // Drag selection — also check button state in case release happened outside the control
-        if (!_isDragging || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        int hit = HitTestByte(e.GetPosition(this));
-        if (hit >= 0 && hit != _selEnd)
+        if (!_isDragging) return;
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
-            _selEnd = hit;
-            UpdateSelectionInfo();
-            InvalidateVisual();
+            e.Pointer.Capture(null);
+            StopDrag();
+            return;
         }
+
+        _lastDragPoint = e.GetPosition(this);
+        ExtendDragTo(_lastDragPoint);
+        UpdateAutoScroll(_parentSv is null ? 0 : DistanceOutsideViewport(e.GetPosition(_parentSv).Y));
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        _isDragging = false;
+        if (_isDragging) e.Pointer.Capture(null);
+        StopDrag();
         UpdateSelectionInfo();
-        e.Handled   = true;
+        e.Handled = true;
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        StopDrag();
     }
 
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
-        _isDragging  = false;
+        // The drag carries on outside the control (the pointer is captured); only the hover label goes.
         _lastLabel   = null;
         HoveredLabel = null;
     }
 
+    // ── Drag selection and auto-scroll ────────────────────────────────────────
+
+    private Point           _lastDragPoint;   // last pointer position during a drag, in this control's coordinates
+    private double          _autoScrollDistance;
+    private DispatcherTimer? _autoScrollTimer;
+
+    private void ExtendDragTo(Point pos)
+    {
+        var data = Data;
+        if (data is not { Length: > 0 } || _cw <= 0 || _lh <= 0) return;
+        int hit = HexLayout.NearestByte(pos.X / _cw, pos.Y / _lh, data.Length, _selColumn);
+        if (hit < 0 || hit == _selEnd) return;
+        _selEnd = hit;
+        UpdateSelectionInfo();
+        InvalidateVisual();
+    }
+
+    private void StopDrag()
+    {
+        _isDragging = false;
+        UpdateAutoScroll(0);
+    }
+
+    /// <summary>How far <paramref name="y"/> (relative to the parent ScrollViewer) is above its
+    /// viewport (negative) or below it (positive); 0 inside it.</summary>
+    private double DistanceOutsideViewport(double y)
+    {
+        double height = _parentSv?.Viewport.Height ?? 0;
+        return y < 0 ? y : y > height ? y - height : 0;
+    }
+
+    /// <summary>Scrolls while a drag is held above or below the viewport, faster the further out it is.</summary>
+    private void UpdateAutoScroll(double distance)
+    {
+        _autoScrollDistance = distance;
+        if (distance == 0)
+        {
+            _autoScrollTimer?.Stop();
+            return;
+        }
+        if (_autoScrollTimer is null)
+        {
+            _autoScrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+            _autoScrollTimer.Tick += (_, _) => AutoScrollStep();
+        }
+        if (!_autoScrollTimer.IsEnabled) _autoScrollTimer.Start();
+    }
+
+    private void AutoScrollStep()
+    {
+        if (!_isDragging || _autoScrollDistance == 0 || _parentSv is null || _lh <= 0)
+        {
+            _autoScrollTimer?.Stop();
+            return;
+        }
+        int lines = Math.Min(20, 1 + (int)(Math.Abs(_autoScrollDistance) / _lh));
+        double moved = ScrollVerticallyTo(_parentSv.Offset.Y + Math.Sign(_autoScrollDistance) * lines * _lh);
+        // The pointer hasn't moved on screen, so it is now over content `moved` further along.
+        _lastDragPoint = new Point(_lastDragPoint.X, _lastDragPoint.Y + moved);
+        ExtendDragTo(_lastDragPoint);
+    }
+
+    // ── Keyboard ──────────────────────────────────────────────────────────────
+
     protected override async void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key != Key.C || e.KeyModifiers != KeyModifiers.Control) return;
 
+        if (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control)
+        {
+            e.Handled = true;
+            await CopySelectionAsync(_selColumn);
+            return;
+        }
+
+        if (e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
+        {
+            int delta = e.Key switch
+            {
+                Key.Left  => -1,
+                Key.Right => 1,
+                Key.Up    => -BytesPerRow,
+                Key.Down  => BytesPerRow,
+                _         => 0,
+            };
+            if (delta != 0 && MoveSelectionEnd(delta, extend: e.KeyModifiers == KeyModifiers.Shift))
+                e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// Moves the cursor by <paramref name="delta"/> bytes, or with <paramref name="extend"/> moves the
+    /// selection's free end and keeps its anchor. Up and Down at the first or last row stay put.
+    /// Returns false when there is no cursor to move.
+    /// </summary>
+    private bool MoveSelectionEnd(int delta, bool extend)
+    {
         var data = Data;
-        if (data is null || _selStart < 0 || _selEnd < 0) { e.Handled = true; return; }
+        if (data is not { Length: > 0 } || _selEnd < 0) return false;
+
+        int target = _selEnd + delta;
+        if (Math.Abs(delta) == BytesPerRow && (target < 0 || target >= data.Length)) return true;
+        target = Math.Clamp(target, 0, data.Length - 1);
+
+        if (extend)
+        {
+            _selEnd = target;
+        }
+        else
+        {
+            _selStart    = target;
+            _selEnd      = target;
+            CursorOffset = target;
+        }
+        UpdateSelectionInfo();
+        EnsureByteVisible(target);
+        InvalidateVisual();
+        return true;
+    }
+
+    // ── Copy ──────────────────────────────────────────────────────────────────
+
+    /// <summary>Copies the selected bytes (or the byte at the cursor) to the clipboard, as hex pairs or
+    /// as the text column shows them.</summary>
+    public async Task CopySelectionAsync(HexColumn format)
+    {
+        var data = Data;
+        if (data is not { Length: > 0 } || _selStart < 0 || _selEnd < 0) return;
 
         int lo = Math.Clamp(Math.Min(_selStart, _selEnd), 0, data.Length - 1);
         int hi = Math.Clamp(Math.Max(_selStart, _selEnd), 0, data.Length - 1);
-
-        var sb = new StringBuilder((hi - lo + 1) * 3);
-        for (int i = lo; i <= hi; i++)
-        {
-            if (i > lo) sb.Append(' ');
-            sb.Append($"{data[i]:X2}");
-        }
+        var bytes = data.AsSpan(lo, hi - lo + 1);
+        string text = format == HexColumn.Text ? HexLayout.FormatText(bytes) : HexLayout.FormatHex(bytes);
 
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard != null)
-            await clipboard.SetTextAsync(sb.ToString());
-
-        e.Handled = true;
+            await clipboard.SetTextAsync(text);
     }
 
     // ── Hit testing ───────────────────────────────────────────────────────────
 
-    private int HitTestByte(Point pos)
+    private int HitTestByte(Point pos, out HexColumn column)
     {
+        column = HexColumn.Hex;
         var data = Data;
-        if (data is not { Length: > 0 } || _lh <= 0) return -1;
-
-        int row = (int)(pos.Y / _lh);
-        if (row < 0) return -1;
-        int rowStart = row * BytesPerRow;
-        if (rowStart >= data.Length) return -1;
-        int rowLen = Math.Min(BytesPerRow, data.Length - rowStart);
-
-        double charX = pos.X / _cw;
-        int byteInRow;
-
-        if (charX >= ColHex && charX < ColSep)
-        {
-            double rel = charX - ColHex;
-            if (rel > 24) rel -= 1;  // skip the extra gap between the two groups of 8
-            byteInRow = Math.Clamp((int)(rel / 3), 0, rowLen - 1);
-        }
-        else if (charX >= ColAscii && charX < ColAscii + BytesPerRow)
-        {
-            byteInRow = Math.Clamp((int)(charX - ColAscii), 0, rowLen - 1);
-        }
-        else
-        {
-            return -1;
-        }
-
-        int offset = rowStart + byteInRow;
-        return offset < data.Length ? offset : -1;
+        if (data is not { Length: > 0 } || _cw <= 0 || _lh <= 0) return -1;
+        return HexLayout.HitTest(pos.X / _cw, pos.Y / _lh, data.Length, out column);
     }
 
     private string? HitTestHighlight(Point pos)
@@ -544,10 +681,7 @@ public sealed class HexView : Control
 
             sb.Append(" |");
             for (int i = 0; i < rowLen; i++)
-            {
-                byte b = data[rowStart + i];
-                sb.Append(b is >= 32 and < 127 ? (char)b : '.');
-            }
+                sb.Append(HexLayout.Printable(data[rowStart + i]));
             sb.Append('|');
 
             var ft = new FormattedText(sb.ToString(), CultureInfo.InvariantCulture,
@@ -567,7 +701,7 @@ public sealed class HexView : Control
 
                 double ascX = (ColAscii + byteInRow) * _cw;
                 ctx.FillRectangle(cursorFill, new Rect(ascX, y, _cw, _lh));
-                ctx.DrawText(new FormattedText((b is >= 32 and < 127 ? (char)b : '.').ToString(),
+                ctx.DrawText(new FormattedText(HexLayout.Printable(b).ToString(),
                     CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Mono, Em, cursorText),
                     new Point(ascX, y));
             }
