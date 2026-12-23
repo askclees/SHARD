@@ -109,6 +109,16 @@ Displays the raw bytes of the selected page.
 - **Cursor** — the currently selected byte is shown with an amber background. The offset updates the Data Inspector panel.
 - **Hover label** — moving the mouse over a highlighted region shows the field name in the toolbar.
 
+### Selecting and copying
+
+Selection works the same in every hex view (Pages, Schema, Search, WAL, Journal and the database header).
+
+- **Click** a byte in the hex or text column to place the cursor there. **Arrow keys** move it: left and right by a byte, up and down by a row.
+- **Drag** to select a range. The selection keeps following the mouse when it leaves the column: to the left it stops at the start of that row, to the right at the end, and above or below the bytes at the first or last byte. Dragging past the top or bottom of the panel scrolls it, faster the further out you go.
+- **Shift+click**, or **Shift+arrow keys**, extend the selection from where it started.
+- The selection's length is shown in the Data Inspector, with the SQLite text and blob serial types for that length. The database header and Schema views, which have no Data Inspector, show the length above the hex view instead.
+- **Ctrl+C** copies the selection, or the byte at the cursor. A selection made in the hex column is copied as hex pairs (`53 51 4C`). One made in the text column is copied as the text column shows it, with `.` for bytes that aren't printable ASCII and no line breaks between rows.
+
 ### Data Inspector
 
 A panel to the right of the hex view interprets the bytes at the cursor position as various data types (int8, int16, int32, int64, float, double, text).
