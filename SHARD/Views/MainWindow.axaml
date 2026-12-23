@@ -430,11 +430,16 @@
                                                       FontSize="11"
                                                       Width="196"
                                                       MaxWidth="196"
-                                                      Padding="4,2">
+                                                      Padding="4,2"
+                                                      ToolTip.Tip="{Binding FilterTableName}">
                                                 <ComboBox.ItemTemplate>
                                                     <DataTemplate x:DataType="x:String">
+                                                        <!-- MaxWidth, not Width: in the closed box the arrow and padding leave
+                                                             less than 176, and a fixed width wider than its space is centred
+                                                             and clipped at both ends, hiding the start of the name. -->
                                                         <TextBlock Text="{Binding}"
-                                                                   Width="176"
+                                                                   MaxWidth="176"
+                                                                   HorizontalAlignment="Left"
                                                                    TextTrimming="CharacterEllipsis"
                                                                    ToolTip.Tip="{Binding}" />
                                                     </DataTemplate>
