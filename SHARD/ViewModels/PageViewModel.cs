@@ -82,6 +82,7 @@ public sealed class PageViewModel : ViewModelBase
     // ── Per-cell expanders (table leaf pages only) ────────────────────────
     public IReadOnlyList<CellSectionViewModel> CellSections { get; }
     public IReadOnlyList<CellSectionViewModel> DeletedCellSections { get; }
+    public bool HasDeletedCells => DeletedCellSections.Count > 0;
 
     // ── Freeblock expanders (table leaf pages only) ───────────────────────
     public IReadOnlyList<FreeBlockSectionViewModel> FreeBlockSections { get; }
@@ -104,7 +105,7 @@ public sealed class PageViewModel : ViewModelBase
 
     // ── Tab headers with counts ───────────────────────────────────────────
     public string CellsTabHeader         => CellSections.Count > 0        ? $"Cells ({CellSections.Count})"               : "Cells";
-    public string DeletedCellsTabHeader  => DeletedCellSections.Count > 0 ? $"Potential Deleted ({DeletedCellSections.Count})" : "Potential Deleted";
+    public string DeletedCellsTabHeader  => DeletedCellSections.Count > 0 ? $"Deleted Pointer Records ({DeletedCellSections.Count})" : "Deleted Pointer Records";
     public string FreeBlocksTabHeader  => FreeBlockSections.Count > 0 ? $"Freeblocks ({FreeBlockSections.Count})"  : "Freeblocks";
     public string UnallocatedTabHeader => UnallocatedRegionSections.Count > 0
         ? $"Unallocated ({UnallocatedRegionSections.Count})"
