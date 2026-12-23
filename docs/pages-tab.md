@@ -85,9 +85,11 @@ One collapsible expander per freeblock in the page's freeblock chain. Shows the 
 
 Records recovered from the page: **Carved** (from unallocated space), **Freeblock**, **Annotated** (by hand), and **Carved (from the whole page)** — records Carve Unknown Pages found on this page, or carved from a dropped table's freed root page. Each can be removed with ✕ if it is a false positive.
 
-### Potential Deleted
+### Deleted Pointer Records
 
-Cells decoded from residual pointer values found in the unallocated gap after the pointer array. Only entries that passed structural validation are shown here. These are candidate deleted records — they have not been saved to the project yet.
+Records located through deleted cell pointers: leftover pointer values in the unallocated gap after the live pointer array, which SQLite doesn't clear when a row is deleted. Each pointer is followed to its cell, and only cells that pass structural validation are shown. Records found in other ways (carving, freeblocks, annotation) are on the **Recovered** tab.
+
+Project recovery adds these records to the recovered rows, except copies of live rows (see below).
 
 Expanding an entry scrolls the hex view to the candidate cell's location.
 

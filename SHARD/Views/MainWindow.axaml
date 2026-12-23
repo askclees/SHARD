@@ -720,12 +720,12 @@
                                             </Grid>
                                         </TabItem>
 
-                                        <!-- Tab 4: Potential Deleted -->
+                                        <!-- Tab 4: Deleted Pointer Records -->
                                         <TabItem Header="{Binding SelectedPageDetail.DeletedCellsTabHeader}">
                                             <Grid>
-                                                <TextBlock IsVisible="{Binding SelectedPageDetail.DeletedCellSections.Count,
-                                                                       Converter={x:Static conv:ObjectConverters.IsNull}}"
-                                                           Text="No recoverable deleted records found on this page"
+                                                <TextBlock IsVisible="{Binding SelectedPageDetail.HasDeletedCells,
+                                                                       Converter={x:Static conv:BoolConverters.Not}}"
+                                                           Text="No records recovered from deleted pointers on this page"
                                                            HorizontalAlignment="Center"
                                                            VerticalAlignment="Center"
                                                            Opacity="0.35"
@@ -733,7 +733,8 @@
                                                            TextWrapping="Wrap"
                                                            MaxWidth="260"
                                                            TextAlignment="Center" />
-                                                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                                <ScrollViewer IsVisible="{Binding SelectedPageDetail.HasDeletedCells}"
+                                                              VerticalScrollBarVisibility="Auto"
                                                               HorizontalScrollBarVisibility="Disabled">
                                                     <ItemsControl ItemsSource="{Binding SelectedPageDetail.DeletedCellSections}"
                                                                   Margin="14,10">
