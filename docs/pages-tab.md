@@ -43,9 +43,9 @@ The filter bar sits above the page list and is split into two rows.
 | Filter | Effect |
 |---|---|
 | Table | Restricts the list to pages belonging to a specific table |
-| Has unallocated | Pages with any unallocated gap region |
-| Unalloc ≥ N bytes | Pages whose unallocated region is at least N bytes |
-| Non-zero ≥ N bytes | Pages whose unallocated region contains at least N non-zero bytes |
+| Has unallocated | Pages with unallocated space: a gap between the cell pointer array and the cell content area (see [Unallocated Regions](#unallocated-regions)) |
+| Unalloc ≥ N bytes | Pages whose unallocated space is at least N bytes |
+| Non-zero ≥ N bytes | Pages whose unallocated space contains at least N non-zero bytes |
 | unexplained only | With Non-zero ≥ N: counts only the non-zero bytes recovery leaves unexplained (see [Page Information](#page-information)), and includes pages no B-tree uses — freelist, unknown and orphaned pages — each counted as one region covering the whole page. Set N to 1 to list every page with anything left unexplained. Recovery runs on every page the first time it's turned on, so on a large database this can take a moment. |
 | Has deleted pointers | Pages with residual cell pointer values in the gap after the pointer array |
 | Has deleted records | Pages where at least one deleted pointer successfully decoded as a valid record |
@@ -55,15 +55,15 @@ The page count label at the right of the filter bar updates to reflect how many 
 
 ## Detail panel (centre)
 
-When a page is selected the detail panel shows four tabs.
+When a page is selected the detail panel shows these tabs.
 
 ### Page Information
 
-Displays parsed header fields for the selected page — page type, size, cell count, first freeblock offset, cell content area start, and fragmented free byte count.
+Displays parsed header fields for the selected page — page type, size, cell count, first freeblock offset, cell content area start, and fragmented free byte count. On a table leaf page, **Located** under the fragmented byte count shows how many fragmented bytes SHARD found on the page, and in how many places, noting the header's count if the two differ. It also shows how many freeblocks the page has, and any **unaccounted gaps** (see [Fragmented Bytes](#fragmented-bytes)).
 
 Below them, when there is anything to explain, is a count of the non-zero bytes recovery has accounted for:
 
-- **Unallocated space after recovery** (table leaf pages): of the non-zero bytes in the page's unallocated regions, how many are **explained** and how many are **unexplained**.
+- **Free space after recovery** (table leaf pages): of the non-zero bytes outside the page's live cells (unallocated space, freeblocks, fragments and unaccounted gaps), how many are **explained** and how many are **unexplained**. `shard-cli residual` and the Python `page_residuals()` report the same count, with `area` `"free_space"`.
 - **Whole page (no B-tree uses it)** (freelist, unknown and orphaned pages — the ones [Carve Unknown Pages](carve-unknown-pages.md) scans): the same count over the whole page, with any records carved from it explained.
 - **Whole page after carving** (another page records were carved from as a whole, such as a dropped table's freed root page): the same.
 
@@ -83,7 +83,7 @@ One collapsible expander per freeblock in the page's freeblock chain. Shows the 
 
 ### Recovered
 
-Records recovered from the page: **Carved** (from unallocated space), **Freeblock**, **Annotated** (by hand), and **Carved (from the whole page)** — records Carve Unknown Pages found on this page, or carved from a dropped table's freed root page. Each can be removed with ✕ if it is a false positive.
+Records recovered from the page: **Carved** (from the page's free space), **Freeblock**, **Annotated** (by hand), and **Carved (from the whole page)** — records Carve Unknown Pages found on this page, or carved from a dropped table's freed root page. Each can be removed with ✕ if it is a false positive.
 
 ### Deleted Pointer Records
 
@@ -97,9 +97,22 @@ A cell labelled **copy of live row N** holds the same rowid and values as live r
 
 ### Unallocated Regions
 
-The gap between the end of the cell pointer array and the start of the cell content area, plus any gaps between live cells. Each region shows its offset, total size, and the number of non-zero bytes it contains — useful for identifying areas that may hold remnants of deleted data. **Unexplained** shows how many of those bytes are still unexplained after recovery (see [Page Information](#page-information)).
+The gap between the end of the cell pointer array and the start of the cell content area, where SQLite places new cells. There is normally one region per page. Freeblocks are listed only on the **Freeblocks** tab, and other space in the cell content area on the **Fragmented Bytes** tab, so no byte appears in more than one of them. Reserved bytes at the end of the page are in none of them.
+
+Each region shows its offset, total size, and the number of non-zero bytes it contains — useful for identifying areas that may hold remnants of deleted data. **Unexplained** shows how many of those bytes are still unexplained after recovery (see [Page Information](#page-information)).
 
 The page list's unallocated filters use the counts taken before recovery unless **unexplained only** is ticked.
+
+Carving still scans all of the page's free space, not just these regions, so records in freeblocks, fragments and gaps are still recovered.
+
+### Fragmented Bytes
+
+Space inside the cell content area (from its start to the end of the page, less the reserved bytes) that is neither a live cell nor a freeblock:
+
+- **Fragmented bytes** are runs of 1-3 bytes, too small to be a freeblock (which needs at least 4). SQLite records only their total, in the page header's fragmented byte count, not where they are, so SHARD finds them by looking at the page. Page Information shows how many it found, and notes the header's count if the two differ.
+- An **unaccounted gap** is 4 bytes or more. SQLite would have made it a freeblock, so it may mean a damaged freeblock chain or page.
+
+Each entry shows its offset, size, non-zero bytes and how many are unexplained after recovery, and is highlighted in the hex view: fragmented bytes in grey, unaccounted gaps in pink. Expanding one scrolls the hex view to it.
 
 ## Hex view (right panel)
 

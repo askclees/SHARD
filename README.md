@@ -5,7 +5,7 @@
 
 **SHARD** (SQLite Forensic Analyser) is a forensic tool for examining SQLite database files at the byte level. It parses the raw file format directly — not through SQLite itself — so it can work on databases that are corrupted, truncated, or partially overwritten, and recover data a normal SQLite connection can no longer see:
 
-- **Live and deleted records** — browses B-tree pages directly and recovers deleted/freeblock records still present in unallocated page space.
+- **Live and deleted records** — browses B-tree pages directly and recovers deleted/freeblock records still present in a page's free space.
 - **WAL recovery** — recovers deleted-record history from a database's `-wal` sidecar file, in addition to the main database file.
 - **Orphan-page carving** — recovers records from pages whose owning table is no longer known (e.g. after a `DROP TABLE`), by matching raw page bytes against every candidate table's schema.
 - **SQL querying** over recovered data via a generated "shadow" database.

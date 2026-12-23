@@ -4,6 +4,8 @@ using SHARD.Core.Records;
 
 namespace SHARD.ViewModels;
 
+/// <summary>An unallocated region, or a fragment or unaccounted gap in the cell content area, as an
+/// expander: offset, size and non-zero bytes, and how many of them recovery leaves unexplained.</summary>
 public sealed class UnallocatedRegionSectionViewModel : ReactiveObject
 {
     private readonly PageUnallocatedRegion _region;
@@ -18,15 +20,16 @@ public sealed class UnallocatedRegionSectionViewModel : ReactiveObject
 
     /// <param name="residual">Counts what recovery leaves unexplained in the region now; null
     /// leaves that row out.</param>
+    /// <param name="kind">What the region is, for the header, e.g. "Fragment".</param>
     public UnallocatedRegionSectionViewModel(PageUnallocatedRegion region, int index,
-        Func<PageUnallocatedRegion, ResidualCount>? residual = null)
+        Func<PageUnallocatedRegion, ResidualCount>? residual = null, string kind = "Unallocated Region")
     {
         _region      = region;
         _residual    = residual;
         ByteOffset   = region.Offset;
         Size         = region.Size;
         NonZeroBytes = region.NonZeroBytes;
-        Header     = $"Unallocated Region {index}  —  Offset: {region.Offset},  Size: {region.Size} bytes";
+        Header     = $"{kind} {index}  —  Offset: {region.Offset},  Size: {region.Size} byte{(region.Size == 1 ? "" : "s")}";
     }
 
     public IReadOnlyList<InfoRow> Rows

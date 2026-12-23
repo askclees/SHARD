@@ -505,8 +505,9 @@ static void PrintHelp() => Console.WriteLine("""
       hash    <db>           MD5, SHA-1 and SHA-256 of the database and any
                               -wal, -journal or -shm file beside it
       residual <db>          Per page, the non-zero bytes recovery leaves
-                              unexplained in table leaf pages' unallocated
-                              space; --carve also counts unclaimed pages
+                              unexplained in table leaf pages' free space
+                              (unallocated space, freeblocks and
+                              fragments); --carve also counts unclaimed pages
                               after the orphan-page carve
                               [--carve loose|tight]
 
