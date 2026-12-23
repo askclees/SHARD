@@ -22,6 +22,8 @@ namespace SHARD.Controls;
 /// Wrap in a ScrollViewer — the control reports its full unclipped size.
 /// Click to place a cursor; drag, Shift+click or Shift+arrow keys to select a range; arrow keys
 /// move the cursor. Ctrl+C copies the selection as hex, or as text when it was made in the text column.
+/// The right-click menu copies as hex or text, and marks the start and end of a block to select
+/// exactly; a view's own ContextMenu items are kept above these.
 /// </summary>
 public sealed class HexView : Control
 {
@@ -126,6 +128,7 @@ public sealed class HexView : Control
         _parentPresenter = this.FindAncestorOfType<ScrollContentPresenter>();
         if (_parentSv        is not null) _parentSv.PropertyChanged        += OnSvPropertyChanged;
         if (_parentPresenter is not null) _parentPresenter.PropertyChanged += OnPresenterPropertyChanged;
+        EnsureContextMenu();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -195,6 +198,8 @@ public sealed class HexView : Control
     public static readonly StyledProperty<string?> HoveredLabelProperty =
         AvaloniaProperty.Register<HexView, string?>(nameof(HoveredLabel));
 
+    /// <summary>The label of the highlighted field under the mouse; when there is none, the offset of
+    /// a block end waiting for the other end to be set.</summary>
     public string? HoveredLabel
     {
         get => GetValue(HoveredLabelProperty);
@@ -252,6 +257,8 @@ public sealed class HexView : Control
     private void ClearSelection()
     {
         StopDrag();
+        _block.Clear();   // a block belongs to the page or frame it was marked on
+        UpdateStatusLabel();
         _selStart      = -1;
         _selEnd        = -1;
         CursorOffset   = -1;
@@ -304,6 +311,7 @@ public sealed class HexView : Control
     /// <summary>Moves the cursor to <paramref name="byteOffset"/> without scrolling.</summary>
     public void SetCursorOffset(int byteOffset)
     {
+        DropCompletedBlock();
         _selStart      = byteOffset;
         _selEnd        = byteOffset;
         CursorOffset   = byteOffset;
@@ -327,10 +335,21 @@ public sealed class HexView : Control
         base.OnPointerPressed(e);   // may auto-focus on left-click → OnGotFocus fires
         Focus();                    // ensure focus for keyboard input (right-click, etc.)
 
+        var props = e.GetCurrentPoint(this).Properties;
+        if (props.IsRightButtonPressed)
+        {
+            // The byte the context menu's block options act on (-1 when right-clicking outside the bytes).
+            _menuByte          = hit;
+            _menuColumn        = column;
+            _menuFromPointer   = true;
+        }
+
         if (hit < 0) return;
 
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        if (props.IsLeftButtonPressed)
         {
+            DropCompletedBlock();
+
             // Shift+click extends the existing selection from its anchor; the cursor stays there.
             bool extend = e.KeyModifiers.HasFlag(KeyModifiers.Shift) && _selStart >= 0;
             if (!extend)
@@ -364,8 +383,8 @@ public sealed class HexView : Control
         var label = ShowHighlights ? HitTestHighlight(e.GetPosition(this)) : null;
         if (label != _lastLabel)
         {
-            _lastLabel   = label;
-            HoveredLabel = label;
+            _lastLabel = label;
+            UpdateStatusLabel();
         }
 
         // Drag selection — also check button state in case release happened outside the control
@@ -401,8 +420,8 @@ public sealed class HexView : Control
     {
         base.OnPointerExited(e);
         // The drag carries on outside the control (the pointer is captured); only the hover label goes.
-        _lastLabel   = null;
-        HoveredLabel = null;
+        _lastLabel = null;
+        UpdateStatusLabel();
     }
 
     // ── Drag selection and auto-scroll ────────────────────────────────────────
@@ -509,6 +528,7 @@ public sealed class HexView : Control
         if (Math.Abs(delta) == BytesPerRow && (target < 0 || target >= data.Length)) return true;
         target = Math.Clamp(target, 0, data.Length - 1);
 
+        DropCompletedBlock();
         if (extend)
         {
             _selEnd = target;
@@ -542,6 +562,127 @@ public sealed class HexView : Control
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard != null)
             await clipboard.SetTextAsync(text);
+    }
+
+    // ── Block marking and the shared context menu ─────────────────────────────
+
+    private readonly HexBlock _block = new();
+    private int       _menuByte = -1;      // byte the open menu acts on
+    private HexColumn _menuColumn;
+    private bool      _menuFromPointer;    // false when the menu was opened from the keyboard
+    private ContextMenu? _sharedMenu;
+    private MenuItem? _miCopyHex, _miCopyText, _miSetStart, _miSetEnd, _miClearBlock;
+
+    private static string FormatOffset(int offset) => $"0x{offset:X4} ({offset})";
+
+    /// <summary>Adds the shared items to this view's context menu, creating one if the view has none.
+    /// Items the view declares itself (such as the Pages view's decode and annotate) stay above them.</summary>
+    private void EnsureContextMenu()
+    {
+        var menu = ContextMenu;
+        if (menu is null)
+        {
+            menu = new ContextMenu();
+            ContextMenu = menu;
+        }
+        if (ReferenceEquals(menu, _sharedMenu)) return;
+        _sharedMenu = menu;
+
+        _miCopyHex    = new MenuItem { Header = "Copy as hex" };
+        _miCopyText   = new MenuItem { Header = "Copy as text" };
+        _miSetStart   = new MenuItem { Header = "Set block start" };
+        _miSetEnd     = new MenuItem { Header = "Set block end" };
+        _miClearBlock = new MenuItem { Header = "Clear block" };
+
+        _miCopyHex.Click    += async (_, _) => await CopySelectionAsync(HexColumn.Hex);
+        _miCopyText.Click   += async (_, _) => await CopySelectionAsync(HexColumn.Text);
+        _miSetStart.Click   += (_, _) => SetBlockEnd(isStart: true);
+        _miSetEnd.Click     += (_, _) => SetBlockEnd(isStart: false);
+        _miClearBlock.Click += (_, _) => ClearBlock();
+
+        if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+        menu.Items.Add(_miCopyHex);
+        menu.Items.Add(_miCopyText);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(_miSetStart);
+        menu.Items.Add(_miSetEnd);
+        menu.Items.Add(_miClearBlock);
+
+        menu.Opening += (_, _) => OnContextMenuOpening();
+        menu.Closed  += (_, _) => _menuFromPointer = false;
+    }
+
+    private void OnContextMenuOpening()
+    {
+        // Opened from the keyboard (Menu key, Shift+F10): act on the cursor instead.
+        if (!_menuFromPointer)
+        {
+            _menuByte   = _selEnd;
+            _menuColumn = _selColumn;
+        }
+
+        bool onByte       = _menuByte >= 0 && Data is { } data && _menuByte < data.Length;
+        bool hasSelection = _selStart >= 0 && _selEnd >= 0;
+
+        _miCopyHex!.IsEnabled  = hasSelection;
+        _miCopyText!.IsEnabled = hasSelection;
+        _miSetStart!.IsEnabled = onByte;
+        _miSetEnd!.IsEnabled   = onByte;
+        _miClearBlock!.IsEnabled = !_block.IsEmpty;
+
+        // Name the end already set on the item that completes the block.
+        _miSetStart.Header = _block.Pending is { } end && !_block.PendingIsStart
+            ? $"Set block start (end at {FormatOffset(end)})" : "Set block start";
+        _miSetEnd!.Header = _block.Pending is { } start && _block.PendingIsStart
+            ? $"Set block end (start at {FormatOffset(start)})" : "Set block end";
+    }
+
+    private void SetBlockEnd(bool isStart)
+    {
+        if (Data is not { } data || _menuByte < 0 || _menuByte >= data.Length) return;
+        if (isStart) _block.SetStart(_menuByte);
+        else         _block.SetEnd(_menuByte);
+
+        if (_block is { Start: { } lo, End: { } hi })
+        {
+            // Both ends set: the block becomes the selection, both end bytes included.
+            _selStart    = lo;
+            _selEnd      = hi;
+            _selColumn   = _menuColumn;
+            CursorOffset = lo;
+            UpdateSelectionInfo();
+        }
+        UpdateStatusLabel();
+        InvalidateVisual();
+    }
+
+    private void ClearBlock()
+    {
+        if (_block is { Start: { } lo, End: { } hi }
+            && Math.Min(_selStart, _selEnd) == lo && Math.Max(_selStart, _selEnd) == hi)
+        {
+            // The selection is still the block: collapse it to a cursor at the block's start.
+            _selStart = _selEnd = lo;
+            UpdateSelectionInfo();
+        }
+        _block.Clear();
+        UpdateStatusLabel();
+        InvalidateVisual();
+    }
+
+    /// <summary>A new selection replaces a complete block; an end still waiting for its other end is
+    /// kept, so the user can click, scroll or use Go before setting it.</summary>
+    private void DropCompletedBlock()
+    {
+        if (_block.IsComplete) _block.Clear();
+    }
+
+    private void UpdateStatusLabel()
+    {
+        string? pending = _block.Pending is { } p
+            ? $"Block {(_block.PendingIsStart ? "start" : "end")} at {FormatOffset(p)}: right-click a byte to set the {(_block.PendingIsStart ? "end" : "start")}"
+            : null;
+        HoveredLabel = _lastLabel ?? pending;
     }
 
     // ── Hit testing ───────────────────────────────────────────────────────────
@@ -614,6 +755,8 @@ public sealed class HexView : Control
         var selBrush    = new SolidColorBrush(Color.FromRgb(51, 102, 153), 0.70);
         var cursorFill  = new SolidColorBrush(Color.FromRgb(255, 200, 0));
         var cursorText  = Brushes.Black;
+        int pendingBlock = _block.Pending ?? -1;
+        var blockPen    = new Pen(new SolidColorBrush(Color.FromRgb(80, 220, 120)), 1.5);
 
         for (int row = 0; row < rows; row++)
         {
@@ -704,6 +847,16 @@ public sealed class HexView : Control
                 ctx.DrawText(new FormattedText(HexLayout.Printable(b).ToString(),
                     CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Mono, Em, cursorText),
                     new Point(ascX, y));
+            }
+
+            // ── 5. Block end waiting for the other end ────────────────────────
+            if (pendingBlock >= rowStart && pendingBlock < rowStart + rowLen)
+            {
+                int byteInRow = pendingBlock - rowStart;
+                double hexX = (ColHex + byteInRow * 3 + (byteInRow >= 8 ? 1 : 0)) * _cw;
+                double ascX = (ColAscii + byteInRow) * _cw;
+                ctx.DrawRectangle(null, blockPen, new Rect(hexX - 1, y, 2 * _cw + 2, _lh).Deflate(0.75));
+                ctx.DrawRectangle(null, blockPen, new Rect(ascX, y, _cw, _lh).Deflate(0.75));
             }
         }
     }

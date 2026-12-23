@@ -119,7 +119,16 @@ Selection works the same in every hex view (Pages, Schema, Search, WAL, Journal 
 - **Drag** to select a range. The selection keeps following the mouse when it leaves the column: to the left it stops at the start of that row, to the right at the end, and above or below the bytes at the first or last byte. Dragging past the top or bottom of the panel scrolls it, faster the further out you go.
 - **Shift+click**, or **Shift+arrow keys**, extend the selection from where it started.
 - The selection's length is shown in the Data Inspector, with the SQLite text and blob serial types for that length. The database header and Schema views, which have no Data Inspector, show the length above the hex view instead.
-- **Ctrl+C** copies the selection, or the byte at the cursor. A selection made in the hex column is copied as hex pairs (`53 51 4C`). One made in the text column is copied as the text column shows it, with `.` for bytes that aren't printable ASCII and no line breaks between rows.
+- **Ctrl+C** copies the selection, or the byte at the cursor. A selection made in the hex column is copied as hex pairs (`53 51 4C`). One made in the text column is copied as the text column shows it, with `.` for bytes that aren't printable ASCII and no line breaks between rows. **Copy as hex** and **Copy as text** on the right-click menu copy it either way, whichever column it was made in.
+
+#### Selecting a block
+
+For an exact range across many rows, without dragging, mark its two ends from the right-click menu:
+
+1. Right-click the first byte and choose **Set block start**. The byte is outlined in green, and the toolbar shows its offset while you find the other end. You can scroll, click bytes or use **Offset / Go** in the meantime.
+2. Right-click the last byte and choose **Set block end**. The menu item shows the start's offset.
+
+The block, both end bytes included, becomes the selection, so the Data Inspector's length, Ctrl+C and the copy options work as for a dragged selection. The ends can be set in either order, and are swapped if the end comes before the start. Setting either end again adjusts the block. **Clear block** removes it. Selecting by clicking, dragging or the arrow keys replaces a finished block, but keeps an end that is still waiting for the other. Loading a different page or frame clears the block.
 
 ### Data Inspector
 
