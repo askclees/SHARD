@@ -1,0 +1,226 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SHARD.ViewModels"
+             xmlns:views="using:SHARD.Views"
+             xmlns:conv="using:Avalonia.Data.Converters"
+             x:Class="SHARD.Views.PageDetailView"
+             x:DataType="views:PageDetailView">
+
+    <!--
+        The detail tabs for one parsed page, shared by the Pages tab and the WAL and Journal tabs'
+        page views: Page Information, Cells (Live, Recovered) and Free Space (Freeblocks,
+        Fragmented Bytes, Unallocated). The page is the Page property, not the DataContext, so a
+        host's ExtraTabs (such as the WAL tab's Changes) keep binding to the host's view model.
+        Expanding an entry raises RevealOffset for the host to scroll its hex view.
+    -->
+
+    <UserControl.Resources>
+        <DataTemplate x:Key="InfoRowTemplate" x:DataType="vm:InfoRow">
+            <Grid ColumnDefinitions="120,*" Margin="0,2">
+                <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
+                <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- A recovered record: expander with a ✕ to remove a false positive. -->
+        <DataTemplate x:Key="RemovableCellTemplate" x:DataType="vm:RemovableCellSectionViewModel">
+            <Expander IsExpanded="False" Expanded="OnSectionExpanded" Margin="0,2,0,0">
+                <Expander.Header>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Grid.Column="0" Text="{Binding Header}" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Content="✕" Command="{Binding RemoveCommand}"
+                                Padding="5,1" FontSize="10" Margin="8,0,0,0" VerticalAlignment="Center"
+                                ToolTip.Tip="Remove this record (false positive)" />
+                    </Grid>
+                </Expander.Header>
+                <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4"
+                              ItemTemplate="{StaticResource InfoRowTemplate}" />
+            </Expander>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CellTemplate" x:DataType="vm:CellSectionViewModel">
+            <Expander Header="{Binding Header}" IsExpanded="False" Expanded="OnSectionExpanded" Margin="0,2,0,0">
+                <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4"
+                              ItemTemplate="{StaticResource InfoRowTemplate}" />
+            </Expander>
+        </DataTemplate>
+
+        <DataTemplate x:Key="RegionTemplate" x:DataType="vm:UnallocatedRegionSectionViewModel">
+            <Expander Header="{Binding Header}" IsExpanded="False" Expanded="OnSectionExpanded" Margin="0,2,0,0">
+                <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4"
+                              ItemTemplate="{StaticResource InfoRowTemplate}" />
+            </Expander>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <UserControl.Styles>
+        <Style Selector="TextBlock.empty">
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Opacity" Value="0.35" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="MaxWidth" Value="260" />
+            <Setter Property="TextAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Opacity" Value="0.5" />
+            <Setter Property="Margin" Value="0,6,0,2" />
+        </Style>
+    </UserControl.Styles>
+
+    <TabControl x:Name="Tabs" Padding="0">
+
+        <!-- Page Information -->
+        <TabItem x:Name="InfoTab" x:DataType="vm:PageViewModel" Header="Page Information"
+                 DataContext="{Binding $parent[views:PageDetailView].Page}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="14,10" Spacing="6">
+                    <!-- Host-supplied content above the page summary (e.g. the journal record). -->
+                    <ContentControl Content="{Binding $parent[views:PageDetailView].InfoHeader}"
+                                    DataContext="{Binding $parent[views:PageDetailView].DataContext}"
+                                    IsVisible="{Binding $parent[views:PageDetailView].InfoHeader,
+                                                Converter={x:Static conv:ObjectConverters.IsNotNull}}" />
+                    <TextBlock Text="{Binding Summary}" FontFamily="Courier New" FontSize="12" TextWrapping="Wrap" />
+                    <Expander Header="{Binding CellPointerHeader}" IsExpanded="False" IsVisible="{Binding HasCellPointers}">
+                        <ItemsControl ItemsSource="{Binding CellPointerRows}" Margin="8,4,0,4">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:InfoRow">
+                                    <Grid ColumnDefinitions="52,*" Margin="0,2">
+                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontFamily="Courier New" FontSize="11" Opacity="0.55" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontFamily="Courier New" FontSize="11" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Expander>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+
+        <!-- Cells: Live and Recovered -->
+        <TabItem x:Name="CellsTab" x:DataType="vm:PageViewModel" Header="{Binding CellsTabHeader}"
+                 DataContext="{Binding $parent[views:PageDetailView].Page}">
+            <TabControl x:Name="CellsTabs" Padding="0">
+
+                <TabItem x:Name="LiveTab" Header="{Binding LiveTabHeader}">
+                    <Grid>
+                        <TextBlock Classes="empty" Text="No live cells on this page"
+                                   IsVisible="{Binding !HasCellSections}" />
+                        <ScrollViewer IsVisible="{Binding HasCellSections}"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding CellSections}" Margin="14,10"
+                                          ItemTemplate="{StaticResource CellTemplate}" />
+                        </ScrollViewer>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="RecoveredTab" Header="{Binding RecoveredTabHeader}">
+                    <Grid>
+                        <TextBlock Classes="empty" Text="No recovered records on this page"
+                                   IsVisible="{Binding !HasRecoveredSections}" />
+                        <ScrollViewer IsVisible="{Binding HasRecoveredSections}"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Margin="14,4,14,10" Spacing="2">
+
+                                <TextBlock Classes="section" Text="Deleted pointer (located by leftover cell pointers)"
+                                           IsVisible="{Binding HasDeletedCells}" />
+                                <ItemsControl ItemsSource="{Binding DeletedCellSections}"
+                                              ItemTemplate="{StaticResource CellTemplate}" />
+
+                                <TextBlock Classes="section" Text="Freeblock (recovered from freeblocks)"
+                                           IsVisible="{Binding FreeblockCellSections.Count}" />
+                                <ItemsControl ItemsSource="{Binding FreeblockCellSections}"
+                                              ItemTemplate="{StaticResource RemovableCellTemplate}" />
+
+                                <TextBlock Classes="section" Text="Carved (from free space)"
+                                           IsVisible="{Binding CarvedCellSections.Count}" />
+                                <ItemsControl ItemsSource="{Binding CarvedCellSections}"
+                                              ItemTemplate="{StaticResource RemovableCellTemplate}" />
+
+                                <TextBlock Classes="section" Text="Carved (from the whole page)"
+                                           IsVisible="{Binding PageCarvedCellSections.Count}" />
+                                <ItemsControl ItemsSource="{Binding PageCarvedCellSections}"
+                                              ItemTemplate="{StaticResource RemovableCellTemplate}" />
+
+                                <TextBlock Classes="section" Text="Annotated (manually added)"
+                                           IsVisible="{Binding AnnotatedCellSections.Count}" />
+                                <ItemsControl ItemsSource="{Binding AnnotatedCellSections}"
+                                              ItemTemplate="{StaticResource RemovableCellTemplate}" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+                </TabItem>
+            </TabControl>
+        </TabItem>
+
+        <!-- Free Space: Freeblocks, Fragmented Bytes and Unallocated -->
+        <TabItem x:Name="FreeSpaceTab" x:DataType="vm:PageViewModel" Header="Free Space"
+                 DataContext="{Binding $parent[views:PageDetailView].Page}">
+            <TabControl x:Name="FreeSpaceTabs" Padding="0">
+
+                <TabItem x:Name="FreeblocksTab" Header="{Binding FreeBlocksTabHeader}">
+                    <Grid>
+                        <TextBlock Classes="empty" Text="No freeblocks on this page"
+                                   IsVisible="{Binding !HasFreeBlocks}" />
+                        <ScrollViewer IsVisible="{Binding HasFreeBlocks}"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding FreeBlockSections}" Margin="14,10">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:FreeBlockSectionViewModel">
+                                        <Expander Header="{Binding Header}" IsExpanded="False"
+                                                  Expanded="OnSectionExpanded" Margin="0,2,0,0">
+                                            <StackPanel>
+                                                <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4"
+                                                              ItemTemplate="{StaticResource InfoRowTemplate}" />
+                                                <StackPanel IsVisible="{Binding HasRecoveredRecords}" Margin="8,2,0,4">
+                                                    <TextBlock Text="Recovered Records" FontSize="11" FontWeight="SemiBold"
+                                                               Opacity="0.6" Margin="0,4,0,4" />
+                                                    <ItemsControl ItemsSource="{Binding RecoveredRecords}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:FreeBlockRecordEntry">
+                                                                <Button Content="{Binding Label}" Click="OnFreeBlockRecordClick"
+                                                                        Padding="4,2" Margin="0,1" FontSize="11"
+                                                                        HorizontalAlignment="Left" />
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Expander>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="FragmentedTab" Header="{Binding FragmentsTabHeader}">
+                    <Grid>
+                        <TextBlock Classes="empty" Text="No fragmented bytes or unaccounted gaps in the cell content area"
+                                   IsVisible="{Binding !HasContentAreaGaps}" />
+                        <ScrollViewer IsVisible="{Binding HasContentAreaGaps}"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding ContentAreaGapSections}" Margin="14,10"
+                                          ItemTemplate="{StaticResource RegionTemplate}" />
+                        </ScrollViewer>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="UnallocatedTab" Header="{Binding UnallocatedTabHeader}">
+                    <Grid>
+                        <TextBlock Classes="empty" Text="{Binding UnallocatedEmptyMessage}"
+                                   IsVisible="{Binding !HasShownUnallocatedSections}" />
+                        <ScrollViewer IsVisible="{Binding HasShownUnallocatedSections}"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding ShownUnallocatedSections}" Margin="14,10"
+                                          ItemTemplate="{StaticResource RegionTemplate}" />
+                        </ScrollViewer>
+                    </Grid>
+                </TabItem>
+            </TabControl>
+        </TabItem>
+    </TabControl>
+</UserControl>
