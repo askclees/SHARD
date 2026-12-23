@@ -82,6 +82,7 @@ public sealed class PageViewModel : ViewModelBase
 
     // ── Per-cell expanders (table leaf pages only) ────────────────────────
     public IReadOnlyList<CellSectionViewModel> CellSections { get; }
+    public bool HasCellSections => CellSections.Count > 0;
     public IReadOnlyList<CellSectionViewModel> DeletedCellSections { get; }
     public bool HasDeletedCells => DeletedCellSections.Count > 0;
 
@@ -92,6 +93,26 @@ public sealed class PageViewModel : ViewModelBase
     // ── Unallocated region expanders (table leaf pages only) ──────────────
     public IReadOnlyList<UnallocatedRegionSectionViewModel> UnallocatedRegionSections { get; }
     public bool HasUnallocatedRegions => UnallocatedRegionSections.Count > 0;
+
+    /// <summary>The unallocated regions the Unallocated tab lists: all of them, or on the Pages tab
+    /// those passing the page list's unallocated filters (see <see cref="ApplyUnallocatedFilter"/>).</summary>
+    public ObservableCollection<UnallocatedRegionSectionViewModel> ShownUnallocatedSections { get; } = [];
+    public bool HasShownUnallocatedSections => ShownUnallocatedSections.Count > 0;
+
+    public string UnallocatedEmptyMessage => UnallocatedRegionSections.Count > 0
+        ? "No unallocated regions pass the current filters"
+        : "No unallocated space on this page";
+
+    /// <summary>Lists only the unallocated regions <paramref name="filter"/> passes; null lists them all.</summary>
+    public void ApplyUnallocatedFilter(Func<UnallocatedRegionSectionViewModel, bool>? filter)
+    {
+        ShownUnallocatedSections.Clear();
+        foreach (var section in UnallocatedRegionSections)
+            if (filter is null || filter(section))
+                ShownUnallocatedSections.Add(section);
+        this.RaisePropertyChanged(nameof(HasShownUnallocatedSections));
+        this.RaisePropertyChanged(nameof(UnallocatedTabHeader));
+    }
 
     // ── Fragmented-byte and unaccounted-gap expanders (table leaf pages only)
     public IReadOnlyList<UnallocatedRegionSectionViewModel> ContentAreaGapSections { get; }
@@ -104,29 +125,33 @@ public sealed class PageViewModel : ViewModelBase
     /// <summary>Cells carved from the whole page: by the orphan-page carver, or from a dropped table's freed root page.</summary>
     public ObservableCollection<RemovableCellSectionViewModel> PageCarvedCellSections  { get; } = [];
 
-    public bool HasRecoveredSections =>
-        CarvedCellSections.Count > 0 || FreeblockCellSections.Count > 0 || AnnotatedCellSections.Count > 0
-        || PageCarvedCellSections.Count > 0;
+    /// <summary>Every record recovered from the page, however it was found.</summary>
+    public int RecoveredCount =>
+        DeletedCellSections.Count + CarvedCellSections.Count + FreeblockCellSections.Count
+        + AnnotatedCellSections.Count + PageCarvedCellSections.Count;
+
+    public bool HasRecoveredSections => RecoveredCount > 0;
 
     // ── Tab headers with counts ───────────────────────────────────────────
-    public string CellsTabHeader         => CellSections.Count > 0        ? $"Cells ({CellSections.Count})"               : "Cells";
-    public string DeletedCellsTabHeader  => DeletedCellSections.Count > 0 ? $"Deleted Pointer Records ({DeletedCellSections.Count})" : "Deleted Pointer Records";
-    public string FreeBlocksTabHeader  => FreeBlockSections.Count > 0 ? $"Freeblocks ({FreeBlockSections.Count})"  : "Freeblocks";
-    public string UnallocatedTabHeader => UnallocatedRegionSections.Count > 0
-        ? $"Unallocated ({UnallocatedRegionSections.Count})"
-        : "Unallocated";
+    /// <summary>Live cells plus every recovered record.</summary>
+    public string CellsTabHeader       => WithCount("Cells", CellSections.Count + RecoveredCount);
+    public string LiveTabHeader        => WithCount("Live", CellSections.Count);
+    public string FreeBlocksTabHeader  => WithCount("Freeblocks", FreeBlockSections.Count);
+    public string UnallocatedTabHeader => WithCount("Unallocated", ShownUnallocatedSections.Count);
+
+    private static string WithCount(string name, int count) => count > 0 ? $"{name} ({count})" : name;
     public string FragmentsTabHeader => ContentAreaGapSections.Count > 0
         ? $"Fragmented Bytes ({ContentAreaGapSections.Count})"
         : "Fragmented Bytes";
 
-    public string RecoveredTabHeader
+    public string RecoveredTabHeader => WithCount("Recovered", RecoveredCount);
+
+    /// <summary>A recovered record was added or removed: update the counts that include it.</summary>
+    private void OnRecoveredChanged()
     {
-        get
-        {
-            int total = CarvedCellSections.Count + FreeblockCellSections.Count + AnnotatedCellSections.Count
-                        + PageCarvedCellSections.Count;
-            return total > 0 ? $"Recovered ({total})" : "Recovered";
-        }
+        this.RaisePropertyChanged(nameof(RecoveredTabHeader));
+        this.RaisePropertyChanged(nameof(CellsTabHeader));
+        this.RaisePropertyChanged(nameof(HasRecoveredSections));
     }
 
     /// <summary>For a deleted cell or carved record, the rowid of the live row it is a copy of, if
@@ -227,7 +252,8 @@ public sealed class PageViewModel : ViewModelBase
             });
             PageCarvedCellSections.Add(vm);
         }
-        PageCarvedCellSections.CollectionChanged += (_, _) => this.RaisePropertyChanged(nameof(RecoveredTabHeader));
+        PageCarvedCellSections.CollectionChanged += (_, _) => OnRecoveredChanged();
+        ApplyUnallocatedFilter(null);
     }
 
     private void PopulateRecoveredSections(TableBTreeLeafPage tlp)
@@ -271,9 +297,9 @@ public sealed class PageViewModel : ViewModelBase
             AnnotatedCellSections.Add(vm);
         }
 
-        CarvedCellSections.CollectionChanged    += (_, _) => this.RaisePropertyChanged(nameof(RecoveredTabHeader));
-        FreeblockCellSections.CollectionChanged += (_, _) => this.RaisePropertyChanged(nameof(RecoveredTabHeader));
-        AnnotatedCellSections.CollectionChanged += (_, _) => this.RaisePropertyChanged(nameof(RecoveredTabHeader));
+        CarvedCellSections.CollectionChanged    += (_, _) => OnRecoveredChanged();
+        FreeblockCellSections.CollectionChanged += (_, _) => OnRecoveredChanged();
+        AnnotatedCellSections.CollectionChanged += (_, _) => OnRecoveredChanged();
     }
 
     private static string BuildSummary(SqlitePage page, int reservedBytes, Func<ResidualCount>? wholePageResidual)

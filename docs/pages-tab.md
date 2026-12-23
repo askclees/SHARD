@@ -43,7 +43,7 @@ The filter bar sits above the page list and is split into two rows.
 | Filter | Effect |
 |---|---|
 | Table | Restricts the list to pages belonging to a specific table |
-| Has unallocated | Pages with unallocated space: a gap between the cell pointer array and the cell content area (see [Unallocated Regions](#unallocated-regions)) |
+| Has unallocated | Pages with unallocated space: a gap between the cell pointer array and the cell content area (see [Unallocated](#unallocated)) |
 | Unalloc ≥ N bytes | Pages whose unallocated space is at least N bytes |
 | Non-zero ≥ N bytes | Pages whose unallocated space contains at least N non-zero bytes |
 | unexplained only | With Non-zero ≥ N: counts only the non-zero bytes recovery leaves unexplained (see [Page Information](#page-information)), and includes pages no B-tree uses — freelist, unknown and orphaned pages — each counted as one region covering the whole page. Set N to 1 to list every page with anything left unexplained. Recovery runs on every page the first time it's turned on, so on a large database this can take a moment. |
@@ -55,7 +55,7 @@ The page count label at the right of the filter bar updates to reflect how many 
 
 ## Detail panel (centre)
 
-When a page is selected the detail panel shows these tabs.
+When a page is selected the detail panel shows three tabs: **Page Information**, **Cells** and **Free Space**. Cells and Free Space each have sub-tabs. The tab and sub-tab you select stay selected when you move to another page. The WAL and Journal tabs show a frame's or journal record's page with the same tabs.
 
 ### Page Information
 
@@ -71,41 +71,39 @@ A byte is explained if a recovered record covers it (deleted, carved, freeblock,
 
 ### Cells
 
+The tab's count is the number of live cells plus every record recovered from the page.
+
+#### Live
+
 One collapsible expander per live cell on the page. Each expander shows:
 - Payload size, row ID, and record header bytes (highlighted in the hex view when expanded).
 - Each field's serial type and decoded value.
 
 Expanding a cell scrolls the hex view to the cell's first byte and places the cursor there.
 
-### Freeblocks
+#### Recovered
 
-One collapsible expander per freeblock in the page's freeblock chain. Shows the offset, size, and next-freeblock pointer for each block.
+Every record recovered from the page, grouped by how it was found:
 
-### Recovered
+- **Deleted pointer**: located through leftover cell pointers in the unallocated gap after the live pointer array, which SQLite doesn't clear when a row is deleted. Each pointer is followed to its cell, and only cells that pass structural validation are shown.
+- **Freeblock**: recovered from the page's freeblocks.
+- **Carved (from free space)**: found by scanning the page's free space.
+- **Carved (from the whole page)**: records Carve Unknown Pages found on this page, or carved from a dropped table's freed root page.
+- **Annotated**: added by hand.
 
-Records recovered from the page: **Carved** (from the page's free space), **Freeblock**, **Annotated** (by hand), and **Carved (from the whole page)** — records Carve Unknown Pages found on this page, or carved from a dropped table's freed root page. Each can be removed with ✕ if it is a false positive.
+Expanding a record scrolls the hex view to it and places the cursor there. Records other than deleted pointer ones can be removed with ✕ if they are false positives. Project recovery adds all of them to the recovered rows, except copies of live rows.
 
-### Deleted Pointer Records
+A cell labelled **copy of live row N** holds the same rowid and values as live row N. These are left behind when SQLite moves a row to another page, for example when it rebalances the table after a delete. A copy like this isn't a deleted record, so recovery doesn't add it to the recovered rows. A copy that has no rowid (carved) is matched by its values alone. Carved records are labelled the same way. The WAL and Journal tabs label the deleted cells in their page images too.
 
-Records located through deleted cell pointers: leftover pointer values in the unallocated gap after the live pointer array, which SQLite doesn't clear when a row is deleted. Each pointer is followed to its cell, and only cells that pass structural validation are shown. Records found in other ways (carving, freeblocks, annotation) are on the **Recovered** tab.
+### Free Space
 
-Project recovery adds these records to the recovered rows, except copies of live rows (see below).
+The space on the page outside its live cells, split so that no byte is listed twice. The tab itself has no count; each sub-tab has its own.
 
-Expanding an entry scrolls the hex view to the candidate cell's location.
+#### Freeblocks
 
-A cell labelled **copy of live row N** holds the same rowid and values as live row N. These are left behind when SQLite moves a row to another page, for example when it rebalances the table after a delete. A copy like this isn't a deleted record, so recovery doesn't add it to the recovered rows. A copy that has no rowid (carved) is matched by its values alone. Carved records on the **Recovered** tab are labelled the same way. The WAL and Journal tabs label the deleted cells in their page images too.
+One collapsible expander per freeblock in the page's freeblock chain. Shows the offset, size, and next-freeblock pointer for each block, and buttons for any records recovered from it. Expanding one scrolls the hex view to it.
 
-### Unallocated Regions
-
-The gap between the end of the cell pointer array and the start of the cell content area, where SQLite places new cells. There is normally one region per page. Freeblocks are listed only on the **Freeblocks** tab, and other space in the cell content area on the **Fragmented Bytes** tab, so no byte appears in more than one of them. Reserved bytes at the end of the page are in none of them.
-
-Each region shows its offset, total size, and the number of non-zero bytes it contains — useful for identifying areas that may hold remnants of deleted data. **Unexplained** shows how many of those bytes are still unexplained after recovery (see [Page Information](#page-information)).
-
-The page list's unallocated filters use the counts taken before recovery unless **unexplained only** is ticked.
-
-Carving still scans all of the page's free space, not just these regions, so records in freeblocks, fragments and gaps are still recovered.
-
-### Fragmented Bytes
+#### Fragmented Bytes
 
 Space inside the cell content area (from its start to the end of the page, less the reserved bytes) that is neither a live cell nor a freeblock:
 
@@ -113,6 +111,16 @@ Space inside the cell content area (from its start to the end of the page, less 
 - An **unaccounted gap** is 4 bytes or more. SQLite would have made it a freeblock, so it may mean a damaged freeblock chain or page.
 
 Each entry shows its offset, size, non-zero bytes and how many are unexplained after recovery, and is highlighted in the hex view: fragmented bytes in grey, unaccounted gaps in pink. Expanding one scrolls the hex view to it.
+
+#### Unallocated
+
+The gap between the end of the cell pointer array and the start of the cell content area, where SQLite places new cells. There is normally one region per page. Freeblocks are listed only on the **Freeblocks** sub-tab, and other space in the cell content area on the **Fragmented Bytes** sub-tab, so no byte appears in more than one of them. Reserved bytes at the end of the page are in none of them.
+
+Each region shows its offset, total size, and the number of non-zero bytes it contains — useful for identifying areas that may hold remnants of deleted data. **Unexplained** shows how many of those bytes are still unexplained after recovery (see [Page Information](#page-information)).
+
+The page list's unallocated filters use the counts taken before recovery unless **unexplained only** is ticked.
+
+Carving still scans all of the page's free space, not just these regions, so records in freeblocks, fragments and gaps are still recovered.
 
 ## Hex view (right panel)
 

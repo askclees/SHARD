@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:SHARD.ViewModels"
         xmlns:controls="using:SHARD.Controls"
+        xmlns:views="using:SHARD.Views"
         xmlns:conv="using:Avalonia.Data.Converters"
         xmlns:core="using:SHARD.Core"
         xmlns:dg="clr-namespace:Avalonia.Controls;assembly=Avalonia.Controls.DataGrid"
@@ -573,496 +574,9 @@
                                       ColumnDefinitions="*,4,*">
 
                                     <!-- Left: tabbed detail sections -->
-                                    <TabControl Grid.Column="0" x:Name="PageDetailTabControl" Padding="0">
-
-                                        <!-- Tab 1: Page Information -->
-                                        <TabItem Header="Page Information">
-                                            <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                                          HorizontalScrollBarVisibility="Disabled">
-                                                <StackPanel Margin="14,10" Spacing="6">
-                                                    <TextBlock Text="{Binding SelectedPageDetail.Summary}"
-                                                               FontFamily="Courier New"
-                                                               FontSize="12"
-                                                               TextWrapping="Wrap" />
-                                                    <Expander Header="{Binding SelectedPageDetail.CellPointerHeader}"
-                                                              IsExpanded="False"
-                                                              IsVisible="{Binding SelectedPageDetail.HasCellPointers}">
-                                                        <ItemsControl ItemsSource="{Binding SelectedPageDetail.CellPointerRows}"
-                                                                      Margin="8,4,0,4">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                    <Grid ColumnDefinitions="52,*" Margin="0,2">
-                                                                        <TextBlock Grid.Column="0"
-                                                                                   Text="{Binding Label}"
-                                                                                   FontFamily="Courier New"
-                                                                                   FontSize="11"
-                                                                                   Opacity="0.55" />
-                                                                        <TextBlock Grid.Column="1"
-                                                                                   Text="{Binding Value}"
-                                                                                   FontFamily="Courier New"
-                                                                                   FontSize="11" />
-                                                                    </Grid>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </Expander>
-                                                </StackPanel>
-                                            </ScrollViewer>
-                                        </TabItem>
-
-                                        <!-- Tab 2: Cells -->
-                                        <TabItem Header="{Binding SelectedPageDetail.CellsTabHeader}">
-                                            <Grid>
-                                                <TextBlock IsVisible="{Binding SelectedPageDetail.CellSections.Count,
-                                                                       Converter={x:Static conv:ObjectConverters.IsNull}}"
-                                                           Text="No cells on this page"
-                                                           HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center"
-                                                           Opacity="0.35"
-                                                           FontSize="12" />
-                                                <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                                              HorizontalScrollBarVisibility="Disabled">
-                                                    <ItemsControl ItemsSource="{Binding SelectedPageDetail.CellSections}"
-                                                                  Margin="14,10">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="vm:CellSectionViewModel">
-                                                                <Expander Header="{Binding Header}"
-                                                                          IsExpanded="False"
-                                                                          Expanded="OnCellSectionExpanded"
-                                                                          Margin="0,2,0,0">
-                                                                    <ItemsControl ItemsSource="{Binding Rows}"
-                                                                                  Margin="8,4,0,4">
-                                                                        <ItemsControl.ItemTemplate>
-                                                                            <DataTemplate x:DataType="vm:InfoRow">
-                                                                                <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                    <TextBlock Grid.Column="0"
-                                                                                               Text="{Binding Label}"
-                                                                                               FontSize="12"
-                                                                                               FontWeight="SemiBold"
-                                                                                               Opacity="0.6" />
-                                                                                    <TextBlock Grid.Column="1"
-                                                                                               Text="{Binding Value}"
-                                                                                               FontSize="12"
-                                                                                               TextWrapping="Wrap" />
-                                                                                </Grid>
-                                                                            </DataTemplate>
-                                                                        </ItemsControl.ItemTemplate>
-                                                                    </ItemsControl>
-                                                                </Expander>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </ScrollViewer>
-                                            </Grid>
-                                        </TabItem>
-
-                                        <!-- Tab 3: Freeblocks -->
-                                        <TabItem Header="{Binding SelectedPageDetail.FreeBlocksTabHeader}">
-                                            <Grid>
-                                                <TextBlock IsVisible="{Binding SelectedPageDetail.HasFreeBlocks,
-                                                                       Converter={x:Static conv:BoolConverters.Not}}"
-                                                           Text="No freeblocks on this page"
-                                                           HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center"
-                                                           Opacity="0.35"
-                                                           FontSize="12" />
-                                                <ScrollViewer IsVisible="{Binding SelectedPageDetail.HasFreeBlocks}"
-                                                              VerticalScrollBarVisibility="Auto"
-                                                              HorizontalScrollBarVisibility="Disabled">
-                                                    <ItemsControl ItemsSource="{Binding SelectedPageDetail.FreeBlockSections}"
-                                                                  Margin="14,10">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="vm:FreeBlockSectionViewModel">
-                                                                <Expander Header="{Binding Header}"
-                                                                          IsExpanded="False"
-                                                                          Expanded="OnFreeBlockSectionExpanded"
-                                                                          Margin="0,2,0,0">
-                                                                    <StackPanel>
-                                                                        <ItemsControl ItemsSource="{Binding Rows}"
-                                                                                      Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0"
-                                                                                                   Text="{Binding Label}"
-                                                                                                   FontSize="12"
-                                                                                                   FontWeight="SemiBold"
-                                                                                                   Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1"
-                                                                                                   Text="{Binding Value}"
-                                                                                                   FontSize="12"
-                                                                                                   TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                        <StackPanel IsVisible="{Binding HasRecoveredRecords}"
-                                                                                    Margin="8,2,0,4">
-                                                                            <TextBlock Text="Recovered Records"
-                                                                                       FontSize="11"
-                                                                                       FontWeight="SemiBold"
-                                                                                       Opacity="0.6"
-                                                                                       Margin="0,4,0,4" />
-                                                                            <ItemsControl ItemsSource="{Binding RecoveredRecords}">
-                                                                                <ItemsControl.ItemTemplate>
-                                                                                    <DataTemplate x:DataType="vm:FreeBlockRecordEntry">
-                                                                                        <Button Content="{Binding Label}"
-                                                                                                Click="OnFreeBlockRecordClick"
-                                                                                                Padding="4,2"
-                                                                                                Margin="0,1"
-                                                                                                FontSize="11"
-                                                                                                HorizontalAlignment="Left" />
-                                                                                    </DataTemplate>
-                                                                                </ItemsControl.ItemTemplate>
-                                                                            </ItemsControl>
-                                                                        </StackPanel>
-                                                                    </StackPanel>
-                                                                </Expander>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </ScrollViewer>
-                                            </Grid>
-                                        </TabItem>
-
-                                        <!-- Tab 4: Deleted Pointer Records -->
-                                        <TabItem Header="{Binding SelectedPageDetail.DeletedCellsTabHeader}">
-                                            <Grid>
-                                                <TextBlock IsVisible="{Binding SelectedPageDetail.HasDeletedCells,
-                                                                       Converter={x:Static conv:BoolConverters.Not}}"
-                                                           Text="No records recovered from deleted pointers on this page"
-                                                           HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center"
-                                                           Opacity="0.35"
-                                                           FontSize="12"
-                                                           TextWrapping="Wrap"
-                                                           MaxWidth="260"
-                                                           TextAlignment="Center" />
-                                                <ScrollViewer IsVisible="{Binding SelectedPageDetail.HasDeletedCells}"
-                                                              VerticalScrollBarVisibility="Auto"
-                                                              HorizontalScrollBarVisibility="Disabled">
-                                                    <ItemsControl ItemsSource="{Binding SelectedPageDetail.DeletedCellSections}"
-                                                                  Margin="14,10">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="vm:CellSectionViewModel">
-                                                                <Expander Header="{Binding Header}"
-                                                                          IsExpanded="False"
-                                                                          Expanded="OnCellSectionExpanded"
-                                                                          Margin="0,2,0,0">
-                                                                    <ItemsControl ItemsSource="{Binding Rows}"
-                                                                                  Margin="8,4,0,4">
-                                                                        <ItemsControl.ItemTemplate>
-                                                                            <DataTemplate x:DataType="vm:InfoRow">
-                                                                                <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                    <TextBlock Grid.Column="0"
-                                                                                               Text="{Binding Label}"
-                                                                                               FontSize="12"
-                                                                                               FontWeight="SemiBold"
-                                                                                               Opacity="0.6" />
-                                                                                    <TextBlock Grid.Column="1"
-                                                                                               Text="{Binding Value}"
-                                                                                               FontSize="12"
-                                                                                               TextWrapping="Wrap" />
-                                                                                </Grid>
-                                                                            </DataTemplate>
-                                                                        </ItemsControl.ItemTemplate>
-                                                                    </ItemsControl>
-                                                                </Expander>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </ScrollViewer>
-                                            </Grid>
-                                        </TabItem>
-
-                                        <!-- Tab 5: Recovered Records -->
-                                        <TabItem Header="{Binding SelectedPageDetail.RecoveredTabHeader}">
-                                            <Grid>
-                                                <TextBlock IsVisible="{Binding SelectedPageDetail.HasRecoveredSections,
-                                                                       Converter={x:Static conv:BoolConverters.Not}}"
-                                                           Text="No recovered records on this page"
-                                                           HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center"
-                                                           Opacity="0.35"
-                                                           FontSize="12"
-                                                           TextWrapping="Wrap"
-                                                           MaxWidth="260"
-                                                           TextAlignment="Center" />
-                                                <ScrollViewer IsVisible="{Binding SelectedPageDetail.HasRecoveredSections}"
-                                                              VerticalScrollBarVisibility="Auto"
-                                                              HorizontalScrollBarVisibility="Disabled">
-                                                    <StackPanel Margin="14,10" Spacing="4">
-
-                                                        <!-- Carved cells -->
-                                                        <TextBlock IsVisible="{Binding SelectedPageDetail.CarvedCellSections.Count}"
-                                                                   Text="Carved (from unallocated space)"
-                                                                   FontSize="11"
-                                                                   FontWeight="SemiBold"
-                                                                   Opacity="0.5"
-                                                                   Margin="0,0,0,2" />
-                                                        <ItemsControl ItemsSource="{Binding SelectedPageDetail.CarvedCellSections}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:RemovableCellSectionViewModel">
-                                                                    <Expander IsExpanded="False"
-                                                                              Expanded="OnCellSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <Expander.Header>
-                                                                            <Grid ColumnDefinitions="*,Auto">
-                                                                                <TextBlock Grid.Column="0"
-                                                                                           Text="{Binding Header}"
-                                                                                           VerticalAlignment="Center" />
-                                                                                <Button Grid.Column="1"
-                                                                                        Content="✕"
-                                                                                        Command="{Binding RemoveCommand}"
-                                                                                        Padding="5,1"
-                                                                                        FontSize="10"
-                                                                                        Margin="8,0,0,0"
-                                                                                        VerticalAlignment="Center" />
-                                                                            </Grid>
-                                                                        </Expander.Header>
-                                                                        <ItemsControl ItemsSource="{Binding Rows}"
-                                                                                      Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-
-                                                        <!-- Cells carved from the whole page (orphan-page carve, or a dropped table's freed root page) -->
-                                                        <TextBlock IsVisible="{Binding SelectedPageDetail.PageCarvedCellSections.Count}"
-                                                                   Text="Carved (from the whole page)"
-                                                                   FontSize="11"
-                                                                   FontWeight="SemiBold"
-                                                                   Opacity="0.5"
-                                                                   Margin="0,0,0,2" />
-                                                        <ItemsControl ItemsSource="{Binding SelectedPageDetail.PageCarvedCellSections}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:RemovableCellSectionViewModel">
-                                                                    <Expander IsExpanded="False"
-                                                                              Expanded="OnCellSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <Expander.Header>
-                                                                            <Grid ColumnDefinitions="*,Auto">
-                                                                                <TextBlock Grid.Column="0"
-                                                                                           Text="{Binding Header}"
-                                                                                           VerticalAlignment="Center" />
-                                                                                <Button Grid.Column="1"
-                                                                                        Content="✕"
-                                                                                        Command="{Binding RemoveCommand}"
-                                                                                        Padding="5,1"
-                                                                                        FontSize="10"
-                                                                                        Margin="8,0,0,0"
-                                                                                        VerticalAlignment="Center" />
-                                                                            </Grid>
-                                                                        </Expander.Header>
-                                                                        <ItemsControl ItemsSource="{Binding Rows}"
-                                                                                      Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-
-                                                        <!-- Freeblock cells -->
-                                                        <TextBlock IsVisible="{Binding SelectedPageDetail.FreeblockCellSections.Count}"
-                                                                   Text="Freeblock (recovered from freed space)"
-                                                                   FontSize="11"
-                                                                   FontWeight="SemiBold"
-                                                                   Opacity="0.5"
-                                                                   Margin="0,8,0,2" />
-                                                        <ItemsControl ItemsSource="{Binding SelectedPageDetail.FreeblockCellSections}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:RemovableCellSectionViewModel">
-                                                                    <Expander IsExpanded="False"
-                                                                              Expanded="OnCellSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <Expander.Header>
-                                                                            <Grid ColumnDefinitions="*,Auto">
-                                                                                <TextBlock Grid.Column="0"
-                                                                                           Text="{Binding Header}"
-                                                                                           VerticalAlignment="Center" />
-                                                                                <Button Grid.Column="1"
-                                                                                        Content="✕"
-                                                                                        Command="{Binding RemoveCommand}"
-                                                                                        Padding="5,1"
-                                                                                        FontSize="10"
-                                                                                        Margin="8,0,0,0"
-                                                                                        VerticalAlignment="Center" />
-                                                                            </Grid>
-                                                                        </Expander.Header>
-                                                                        <ItemsControl ItemsSource="{Binding Rows}"
-                                                                                      Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-
-                                                        <!-- Annotated cells -->
-                                                        <TextBlock IsVisible="{Binding SelectedPageDetail.AnnotatedCellSections.Count}"
-                                                                   Text="Annotated (manually added)"
-                                                                   FontSize="11"
-                                                                   FontWeight="SemiBold"
-                                                                   Opacity="0.5"
-                                                                   Margin="0,8,0,2" />
-                                                        <ItemsControl ItemsSource="{Binding SelectedPageDetail.AnnotatedCellSections}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:RemovableCellSectionViewModel">
-                                                                    <Expander IsExpanded="False"
-                                                                              Expanded="OnCellSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <Expander.Header>
-                                                                            <Grid ColumnDefinitions="*,Auto">
-                                                                                <TextBlock Grid.Column="0"
-                                                                                           Text="{Binding Header}"
-                                                                                           VerticalAlignment="Center" />
-                                                                                <Button Grid.Column="1"
-                                                                                        Content="✕"
-                                                                                        Command="{Binding RemoveCommand}"
-                                                                                        Padding="5,1"
-                                                                                        FontSize="10"
-                                                                                        Margin="8,0,0,0"
-                                                                                        VerticalAlignment="Center" />
-                                                                            </Grid>
-                                                                        </Expander.Header>
-                                                                        <ItemsControl ItemsSource="{Binding Rows}"
-                                                                                      Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-
-                                                    </StackPanel>
-                                                </ScrollViewer>
-                                            </Grid>
-                                        </TabItem>
-
-                                        <!-- Tab 6: Unallocated Regions -->
-                                        <TabItem Header="{Binding FilteredUnallocatedTabHeader}">
-                                            <Grid>
-                                                <TextBlock IsVisible="{Binding HasFilteredUnallocatedSections,
-                                                                       Converter={x:Static conv:BoolConverters.Not}}"
-                                                           Text="No unallocated regions (or none pass current filters)"
-                                                           HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center"
-                                                           Opacity="0.35"
-                                                           FontSize="12"
-                                                           TextWrapping="Wrap"
-                                                           MaxWidth="260"
-                                                           TextAlignment="Center" />
-                                                <ScrollViewer IsVisible="{Binding HasFilteredUnallocatedSections}"
-                                                              VerticalScrollBarVisibility="Auto"
-                                                              HorizontalScrollBarVisibility="Disabled">
-                                                    <ItemsControl ItemsSource="{Binding FilteredUnallocatedSections}"
-                                                                  Margin="14,10">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="vm:UnallocatedRegionSectionViewModel">
-                                                                <Expander Header="{Binding Header}"
-                                                                          IsExpanded="False"
-                                                                          Expanded="OnUnallocatedRegionSectionExpanded"
-                                                                          Margin="0,2,0,0">
-                                                                    <ItemsControl ItemsSource="{Binding Rows}"
-                                                                                  Margin="8,4,0,4">
-                                                                        <ItemsControl.ItemTemplate>
-                                                                            <DataTemplate x:DataType="vm:InfoRow">
-                                                                                <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                    <TextBlock Grid.Column="0"
-                                                                                               Text="{Binding Label}"
-                                                                                               FontSize="12"
-                                                                                               FontWeight="SemiBold"
-                                                                                               Opacity="0.6" />
-                                                                                    <TextBlock Grid.Column="1"
-                                                                                               Text="{Binding Value}"
-                                                                                               FontSize="12"
-                                                                                               TextWrapping="Wrap" />
-                                                                                </Grid>
-                                                                            </DataTemplate>
-                                                                        </ItemsControl.ItemTemplate>
-                                                                    </ItemsControl>
-                                                                </Expander>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </ScrollViewer>
-                                            </Grid>
-                                        </TabItem>
-
-                                        <!-- Tab 7: Fragmented bytes and unaccounted gaps in the cell content area -->
-                                        <TabItem Header="{Binding SelectedPageDetail.FragmentsTabHeader}">
-                                            <Grid>
-                                                <TextBlock IsVisible="{Binding SelectedPageDetail.HasContentAreaGaps,
-                                                                       Converter={x:Static conv:BoolConverters.Not}}"
-                                                           Text="No fragmented bytes or unaccounted gaps in the cell content area"
-                                                           HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center"
-                                                           Opacity="0.35"
-                                                           FontSize="12"
-                                                           TextWrapping="Wrap"
-                                                           MaxWidth="260"
-                                                           TextAlignment="Center" />
-                                                <ScrollViewer IsVisible="{Binding SelectedPageDetail.HasContentAreaGaps}"
-                                                              VerticalScrollBarVisibility="Auto"
-                                                              HorizontalScrollBarVisibility="Disabled">
-                                                    <ItemsControl ItemsSource="{Binding SelectedPageDetail.ContentAreaGapSections}"
-                                                                  Margin="14,10">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="vm:UnallocatedRegionSectionViewModel">
-                                                                <Expander Header="{Binding Header}"
-                                                                          IsExpanded="False"
-                                                                          Expanded="OnUnallocatedRegionSectionExpanded"
-                                                                          Margin="0,2,0,0">
-                                                                    <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                </Expander>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </ScrollViewer>
-                                            </Grid>
-                                        </TabItem>
-
-                                    </TabControl>
+                                    <views:PageDetailView x:Name="PageDetail" Grid.Column="0"
+                                                          Page="{Binding SelectedPageDetail}"
+                                                          RevealOffset="OnPageDetailRevealOffset" />
 
                                     <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
 
@@ -1915,210 +1429,74 @@
                                           ColumnDefinitions="*,4,*">
 
                                         <!-- Left: tabbed detail -->
-                                        <TabControl Grid.Column="0" Padding="0">
+                                        <views:PageDetailView x:Name="WalPageDetail" Grid.Column="0"
+                                                              Page="{Binding WalTab.SelectedFrameDetail}"
+                                                              RevealOffset="OnWalPageDetailRevealOffset">
+                                            <views:PageDetailView.ExtraTabs>
+                                                <!-- Tab: Changes -->
+                                                <TabItem Header="Changes">
+                                                    <DockPanel>
+                                                        <CheckBox DockPanel.Dock="Top"
+                                                                  Content="Show whole transaction"
+                                                                  IsChecked="{Binding WalTab.ShowWholeTransaction}"
+                                                                  IsVisible="{Binding WalTab.SelectedFrame,
+                                                                              Converter={x:Static conv:ObjectConverters.IsNotNull}}"
+                                                                  FontSize="12"
+                                                                  Margin="14,8,14,0" />
+                                                        <Grid>
+                                                            <TextBlock IsVisible="{Binding WalTab.ShowNoComparisonPlaceholder}"
+                                                                       Text="No comparison available for this page type"
+                                                                       HorizontalAlignment="Center"
+                                                                       VerticalAlignment="Center"
+                                                                       Opacity="0.35"
+                                                                       FontSize="13" />
 
-                                            <!-- Tab: Page Data -->
-                                            <TabItem Header="Page Data">
-                                                <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                                              HorizontalScrollBarVisibility="Disabled">
-                                                    <StackPanel Margin="14,10" Spacing="6">
-                                                        <TextBlock Text="{Binding WalTab.SelectedFrameDetail.Summary}"
-                                                                   FontFamily="Courier New"
-                                                                   FontSize="12"
-                                                                   TextWrapping="Wrap" />
-                                                        <Expander Header="{Binding WalTab.SelectedFrameDetail.CellPointerHeader}"
-                                                                  IsExpanded="False"
-                                                                  IsVisible="{Binding WalTab.SelectedFrameDetail.HasCellPointers}">
-                                                            <ItemsControl ItemsSource="{Binding WalTab.SelectedFrameDetail.CellPointerRows}"
-                                                                          Margin="8,4,0,4">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate x:DataType="vm:InfoRow">
-                                                                        <Grid ColumnDefinitions="52,*" Margin="0,2">
-                                                                            <TextBlock Grid.Column="0" Text="{Binding Label}" FontFamily="Courier New" FontSize="11" Opacity="0.55" />
-                                                                            <TextBlock Grid.Column="1" Text="{Binding Value}" FontFamily="Courier New" FontSize="11" />
-                                                                        </Grid>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-                                                        </Expander>
-                                                        <ItemsControl ItemsSource="{Binding WalTab.SelectedFrameDetail.CellSections}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:CellSectionViewModel">
-                                                                    <Expander Header="{Binding Header}"
-                                                                              IsExpanded="False"
-                                                                              Expanded="OnWalCellSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                        <ItemsControl ItemsSource="{Binding WalTab.SelectedFrameDetail.FreeBlockSections}"
-                                                                      IsVisible="{Binding WalTab.SelectedFrameDetail.HasFreeBlocks}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:FreeBlockSectionViewModel">
-                                                                    <Expander Header="{Binding Header}"
-                                                                              IsExpanded="False"
-                                                                              Expanded="OnWalFreeBlockSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <StackPanel>
-                                                                            <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
-                                                                                <ItemsControl.ItemTemplate>
-                                                                                    <DataTemplate x:DataType="vm:InfoRow">
-                                                                                        <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                            <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                            <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                        </Grid>
-                                                                                    </DataTemplate>
-                                                                                </ItemsControl.ItemTemplate>
-                                                                            </ItemsControl>
-                                                                            <StackPanel IsVisible="{Binding HasRecoveredRecords}"
-                                                                                        Margin="8,2,0,4">
-                                                                                <TextBlock Text="Recovered Records"
-                                                                                           FontSize="11"
-                                                                                           FontWeight="SemiBold"
-                                                                                           Opacity="0.6"
-                                                                                           Margin="0,4,0,4" />
-                                                                                <ItemsControl ItemsSource="{Binding RecoveredRecords}">
-                                                                                    <ItemsControl.ItemTemplate>
-                                                                                        <DataTemplate x:DataType="vm:FreeBlockRecordEntry">
-                                                                                            <Button Content="{Binding Label}"
-                                                                                                    Click="OnWalFreeBlockRecordClick"
-                                                                                                    Padding="4,2"
-                                                                                                    Margin="0,1"
-                                                                                                    FontSize="11"
-                                                                                                    HorizontalAlignment="Left" />
-                                                                                        </DataTemplate>
-                                                                                    </ItemsControl.ItemTemplate>
-                                                                                </ItemsControl>
-                                                                            </StackPanel>
-                                                                        </StackPanel>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                        <ItemsControl ItemsSource="{Binding WalTab.SelectedFrameDetail.UnallocatedRegionSections}"
-                                                                      IsVisible="{Binding WalTab.SelectedFrameDetail.HasUnallocatedRegions}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:UnallocatedRegionSectionViewModel">
-                                                                    <Expander Header="{Binding Header}"
-                                                                              IsExpanded="False"
-                                                                              Expanded="OnWalUnallocatedRegionSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                        <!-- Fragmented bytes and unaccounted gaps in the cell content area -->
-                                                        <ItemsControl ItemsSource="{Binding WalTab.SelectedFrameDetail.ContentAreaGapSections}"
-                                                                      IsVisible="{Binding WalTab.SelectedFrameDetail.HasContentAreaGaps}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:UnallocatedRegionSectionViewModel">
-                                                                    <Expander Header="{Binding Header}"
-                                                                              IsExpanded="False"
-                                                                              Expanded="OnWalUnallocatedRegionSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </StackPanel>
-                                                </ScrollViewer>
-                                            </TabItem>
+                                                            <!-- Single-frame view: this page's changes vs. its previous WAL frame or the database page. -->
+                                                            <ScrollViewer IsVisible="{Binding WalTab.ShowSingleFrameView}"
+                                                                          VerticalScrollBarVisibility="Auto"
+                                                                          HorizontalScrollBarVisibility="Disabled">
+                                                                <ContentControl Margin="14,10"
+                                                                                Content="{Binding WalTab.SelectedFrameComparison}" />
+                                                            </ScrollViewer>
 
-                                            <!-- Tab: Changes -->
-                                            <TabItem Header="Changes">
-                                                <DockPanel>
-                                                    <CheckBox DockPanel.Dock="Top"
-                                                              Content="Show whole transaction"
-                                                              IsChecked="{Binding WalTab.ShowWholeTransaction}"
-                                                              IsVisible="{Binding WalTab.SelectedFrame,
-                                                                          Converter={x:Static conv:ObjectConverters.IsNotNull}}"
-                                                              FontSize="12"
-                                                              Margin="14,8,14,0" />
-                                                    <Grid>
-                                                        <TextBlock IsVisible="{Binding WalTab.ShowNoComparisonPlaceholder}"
-                                                                   Text="No comparison available for this page type"
-                                                                   HorizontalAlignment="Center"
-                                                                   VerticalAlignment="Center"
-                                                                   Opacity="0.35"
-                                                                   FontSize="13" />
-
-                                                        <!-- Single-frame view: this page's changes vs. its previous WAL frame or the database page. -->
-                                                        <ScrollViewer IsVisible="{Binding WalTab.ShowSingleFrameView}"
-                                                                      VerticalScrollBarVisibility="Auto"
-                                                                      HorizontalScrollBarVisibility="Disabled">
-                                                            <ContentControl Margin="14,10"
-                                                                            Content="{Binding WalTab.SelectedFrameComparison}" />
-                                                        </ScrollViewer>
-
-                                                        <!-- Whole-transaction view: every page touched between the previous commit and this one. -->
-                                                        <ScrollViewer IsVisible="{Binding WalTab.ShowWholeTransaction}"
-                                                                      VerticalScrollBarVisibility="Auto"
-                                                                      HorizontalScrollBarVisibility="Disabled">
-                                                            <StackPanel Margin="14,10" Spacing="4">
-                                                                <TextBlock Text="No changes detected in this transaction"
-                                                                           IsVisible="{Binding WalTab.HasAnyTransactionChanges,
-                                                                                       Converter={x:Static conv:BoolConverters.Not}}"
-                                                                           FontSize="12"
-                                                                           Opacity="0.45"
-                                                                           Margin="4,4,0,0" />
-                                                                <ItemsControl ItemsSource="{Binding WalTab.TransactionPages}">
-                                                                    <ItemsControl.ItemTemplate>
-                                                                        <DataTemplate x:DataType="vm:WalTransactionPageEntryViewModel">
-                                                                            <Expander Header="{Binding Header}"
-                                                                                      IsExpanded="True"
-                                                                                      Margin="0,4">
-                                                                                <StackPanel>
-                                                                                    <TextBlock Text="No comparison available for this page type"
-                                                                                               IsVisible="{Binding HasComparison,
-                                                                                                           Converter={x:Static conv:BoolConverters.Not}}"
-                                                                                               Opacity="0.35"
-                                                                                               FontSize="12"
-                                                                                               Margin="8,4" />
-                                                                                    <ContentControl Margin="8,4"
-                                                                                                    Content="{Binding Comparison}" />
-                                                                                </StackPanel>
-                                                                            </Expander>
-                                                                        </DataTemplate>
-                                                                    </ItemsControl.ItemTemplate>
-                                                                </ItemsControl>
-                                                            </StackPanel>
-                                                        </ScrollViewer>
-                                                    </Grid>
-                                                </DockPanel>
-                                            </TabItem>
-
-                                        </TabControl>
+                                                            <!-- Whole-transaction view: every page touched between the previous commit and this one. -->
+                                                            <ScrollViewer IsVisible="{Binding WalTab.ShowWholeTransaction}"
+                                                                          VerticalScrollBarVisibility="Auto"
+                                                                          HorizontalScrollBarVisibility="Disabled">
+                                                                <StackPanel Margin="14,10" Spacing="4">
+                                                                    <TextBlock Text="No changes detected in this transaction"
+                                                                               IsVisible="{Binding WalTab.HasAnyTransactionChanges,
+                                                                                           Converter={x:Static conv:BoolConverters.Not}}"
+                                                                               FontSize="12"
+                                                                               Opacity="0.45"
+                                                                               Margin="4,4,0,0" />
+                                                                    <ItemsControl ItemsSource="{Binding WalTab.TransactionPages}">
+                                                                        <ItemsControl.ItemTemplate>
+                                                                            <DataTemplate x:DataType="vm:WalTransactionPageEntryViewModel">
+                                                                                <Expander Header="{Binding Header}"
+                                                                                          IsExpanded="True"
+                                                                                          Margin="0,4">
+                                                                                    <StackPanel>
+                                                                                        <TextBlock Text="No comparison available for this page type"
+                                                                                                   IsVisible="{Binding HasComparison,
+                                                                                                               Converter={x:Static conv:BoolConverters.Not}}"
+                                                                                                   Opacity="0.35"
+                                                                                                   FontSize="12"
+                                                                                                   Margin="8,4" />
+                                                                                        <ContentControl Margin="8,4"
+                                                                                                        Content="{Binding Comparison}" />
+                                                                                    </StackPanel>
+                                                                                </Expander>
+                                                                            </DataTemplate>
+                                                                        </ItemsControl.ItemTemplate>
+                                                                    </ItemsControl>
+                                                                </StackPanel>
+                                                            </ScrollViewer>
+                                                        </Grid>
+                                                    </DockPanel>
+                                                </TabItem>
+                                            </views:PageDetailView.ExtraTabs>
+                                        </views:PageDetailView>
 
                                         <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
 
@@ -2305,254 +1683,120 @@
                                           ColumnDefinitions="*,4,*">
 
                                         <!-- Left: tabbed detail -->
-                                        <TabControl Grid.Column="0" Padding="0">
-
-                                            <!-- Tab: Page Data -->
-                                            <TabItem Header="Page Data">
-                                                <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                                              HorizontalScrollBarVisibility="Disabled">
-                                                    <StackPanel Margin="14,10" Spacing="6">
-                                                        <Expander Header="Journal Record"
-                                                                  IsExpanded="True">
-                                                            <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordRows}"
-                                                                          Margin="8,4,0,4">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate x:DataType="vm:InfoRow">
-                                                                        <Grid ColumnDefinitions="140,*" Margin="0,2">
-                                                                            <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                            <TextBlock Grid.Column="1" Text="{Binding Value}" FontFamily="Courier New" FontSize="12" TextWrapping="Wrap" />
-                                                                        </Grid>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-                                                        </Expander>
-                                                        <TextBlock Text="{Binding JournalTab.SelectedRecordDetail.Summary}"
-                                                                   FontFamily="Courier New"
-                                                                   FontSize="12"
-                                                                   TextWrapping="Wrap" />
-                                                        <Expander Header="{Binding JournalTab.SelectedRecordDetail.CellPointerHeader}"
-                                                                  IsExpanded="False"
-                                                                  IsVisible="{Binding JournalTab.SelectedRecordDetail.HasCellPointers}">
-                                                            <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordDetail.CellPointerRows}"
-                                                                          Margin="8,4,0,4">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate x:DataType="vm:InfoRow">
-                                                                        <Grid ColumnDefinitions="52,*" Margin="0,2">
-                                                                            <TextBlock Grid.Column="0" Text="{Binding Label}" FontFamily="Courier New" FontSize="11" Opacity="0.55" />
-                                                                            <TextBlock Grid.Column="1" Text="{Binding Value}" FontFamily="Courier New" FontSize="11" />
-                                                                        </Grid>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-                                                        </Expander>
-                                                        <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordDetail.CellSections}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:CellSectionViewModel">
-                                                                    <Expander Header="{Binding Header}"
-                                                                              IsExpanded="False"
-                                                                              Expanded="OnJournalCellSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                        <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordDetail.FreeBlockSections}"
-                                                                      IsVisible="{Binding JournalTab.SelectedRecordDetail.HasFreeBlocks}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:FreeBlockSectionViewModel">
-                                                                    <Expander Header="{Binding Header}"
-                                                                              IsExpanded="False"
-                                                                              Expanded="OnJournalFreeBlockSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <StackPanel>
-                                                                            <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
-                                                                                <ItemsControl.ItemTemplate>
-                                                                                    <DataTemplate x:DataType="vm:InfoRow">
-                                                                                        <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                            <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                            <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                        </Grid>
-                                                                                    </DataTemplate>
-                                                                                </ItemsControl.ItemTemplate>
-                                                                            </ItemsControl>
-                                                                            <StackPanel IsVisible="{Binding HasRecoveredRecords}"
-                                                                                        Margin="8,2,0,4">
-                                                                                <TextBlock Text="Recovered Records"
-                                                                                           FontSize="11"
-                                                                                           FontWeight="SemiBold"
-                                                                                           Opacity="0.6"
-                                                                                           Margin="0,4,0,4" />
-                                                                                <ItemsControl ItemsSource="{Binding RecoveredRecords}">
-                                                                                    <ItemsControl.ItemTemplate>
-                                                                                        <DataTemplate x:DataType="vm:FreeBlockRecordEntry">
-                                                                                            <Button Content="{Binding Label}"
-                                                                                                    Click="OnJournalFreeBlockRecordClick"
-                                                                                                    Padding="4,2"
-                                                                                                    Margin="0,1"
-                                                                                                    FontSize="11"
-                                                                                                    HorizontalAlignment="Left" />
-                                                                                        </DataTemplate>
-                                                                                    </ItemsControl.ItemTemplate>
-                                                                                </ItemsControl>
-                                                                            </StackPanel>
-                                                                        </StackPanel>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                        <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordDetail.UnallocatedRegionSections}"
-                                                                      IsVisible="{Binding JournalTab.SelectedRecordDetail.HasUnallocatedRegions}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:UnallocatedRegionSectionViewModel">
-                                                                    <Expander Header="{Binding Header}"
-                                                                              IsExpanded="False"
-                                                                              Expanded="OnJournalUnallocatedRegionSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                        <!-- Fragmented bytes and unaccounted gaps in the cell content area -->
-                                                        <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordDetail.ContentAreaGapSections}"
-                                                                      IsVisible="{Binding JournalTab.SelectedRecordDetail.HasContentAreaGaps}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:UnallocatedRegionSectionViewModel">
-                                                                    <Expander Header="{Binding Header}"
-                                                                              IsExpanded="False"
-                                                                              Expanded="OnJournalUnallocatedRegionSectionExpanded"
-                                                                              Margin="0,2,0,0">
-                                                                        <ItemsControl ItemsSource="{Binding Rows}" Margin="8,4,0,4">
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="vm:InfoRow">
-                                                                                    <Grid ColumnDefinitions="120,*" Margin="0,2">
-                                                                                        <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
-                                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap" />
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </Expander>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </StackPanel>
-                                                </ScrollViewer>
-                                            </TabItem>
-
-                                            <!-- Tab: Changes -->
-                                            <TabItem Header="Changes">
-                                                <Grid>
-                                                    <TextBlock IsVisible="{Binding JournalTab.HasComparison,
-                                                                           Converter={x:Static conv:BoolConverters.Not}}"
-                                                               Text="No comparison available for this page type"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center"
-                                                               Opacity="0.35"
-                                                               FontSize="13" />
-                                                    <ScrollViewer IsVisible="{Binding JournalTab.HasComparison}"
-                                                                  VerticalScrollBarVisibility="Auto"
-                                                                  HorizontalScrollBarVisibility="Disabled">
-                                                        <StackPanel Margin="14,10" Spacing="4">
-                                                            <TextBlock Text="{Binding JournalTab.SelectedRecordComparison.ComparedAgainst}"
-                                                                       FontSize="11"
-                                                                       FontWeight="SemiBold"
-                                                                       Opacity="0.6" />
-                                                            <TextBlock Text="No changes detected"
-                                                                       IsVisible="{Binding JournalTab.SelectedRecordComparison.HasAnyChanges,
-                                                                                   Converter={x:Static conv:BoolConverters.Not}}"
-                                                                       FontSize="12"
-                                                                       Opacity="0.45"
-                                                                       Margin="4,4,0,0" />
-                                                            <Expander Header="{Binding JournalTab.SelectedRecordComparison.AddedHeader}"
-                                                                      IsExpanded="True"
-                                                                      IsVisible="{Binding JournalTab.SelectedRecordComparison.HasAdded}">
-                                                                <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordComparison.AddedRows}"
-                                                                              Margin="8,4,0,4">
-                                                                    <ItemsControl.ItemTemplate>
-                                                                        <DataTemplate x:DataType="vm:InfoRow">
-                                                                            <TextBlock Text="{Binding Value}"
-                                                                                       FontSize="12"
-                                                                                       FontFamily="Courier New"
-                                                                                       Margin="0,2" />
-                                                                        </DataTemplate>
-                                                                    </ItemsControl.ItemTemplate>
-                                                                </ItemsControl>
-                                                            </Expander>
-                                                            <Expander Header="{Binding JournalTab.SelectedRecordComparison.RemovedHeader}"
-                                                                      IsExpanded="True"
-                                                                      IsVisible="{Binding JournalTab.SelectedRecordComparison.HasRemoved}">
-                                                                <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordComparison.RemovedRows}"
-                                                                              Margin="8,4,0,4">
-                                                                    <ItemsControl.ItemTemplate>
-                                                                        <DataTemplate x:DataType="vm:InfoRow">
-                                                                            <TextBlock Text="{Binding Value}"
-                                                                                       FontSize="12"
-                                                                                       FontFamily="Courier New"
-                                                                                       Margin="0,2" />
-                                                                        </DataTemplate>
-                                                                    </ItemsControl.ItemTemplate>
-                                                                </ItemsControl>
-                                                            </Expander>
-                                                            <Expander Header="{Binding JournalTab.SelectedRecordComparison.UpdatedHeader}"
-                                                                      IsExpanded="True"
-                                                                      IsVisible="{Binding JournalTab.SelectedRecordComparison.HasUpdated}">
-                                                                <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordComparison.UpdatedSections}"
-                                                                              Margin="4,4,0,4">
-                                                                    <ItemsControl.ItemTemplate>
-                                                                        <DataTemplate x:DataType="vm:UpdatedRecordSectionViewModel">
-                                                                            <Expander Header="{Binding Header}"
-                                                                                      IsExpanded="False"
-                                                                                      Margin="0,2,0,0">
-                                                                                <ItemsControl ItemsSource="{Binding Changes}" Margin="8,4,0,4">
-                                                                                    <ItemsControl.ItemTemplate>
-                                                                                        <DataTemplate x:DataType="vm:FieldChangeViewModel">
-                                                                                            <StackPanel Margin="0,2,0,6" Spacing="2">
-                                                                                                <TextBlock Text="{Binding Column}" FontSize="12" FontWeight="SemiBold" />
-                                                                                                <Grid ColumnDefinitions="56,*" RowDefinitions="Auto,Auto" Margin="8,0,0,0">
-                                                                                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Before" FontSize="11" Opacity="0.55" />
-                                                                                                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Before}"
-                                                                                                               ToolTip.Tip="{Binding BeforeFull}"
-                                                                                                               FontFamily="Courier New" FontSize="12" TextWrapping="Wrap" />
-                                                                                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="After" FontSize="11" Opacity="0.55" />
-                                                                                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding After}"
-                                                                                                               ToolTip.Tip="{Binding AfterFull}"
-                                                                                                               FontFamily="Courier New" FontSize="12" TextWrapping="Wrap" />
-                                                                                                </Grid>
-                                                                                            </StackPanel>
-                                                                                        </DataTemplate>
-                                                                                    </ItemsControl.ItemTemplate>
-                                                                                </ItemsControl>
-                                                                            </Expander>
-                                                                        </DataTemplate>
-                                                                    </ItemsControl.ItemTemplate>
-                                                                </ItemsControl>
-                                                            </Expander>
-                                                        </StackPanel>
-                                                    </ScrollViewer>
-                                                </Grid>
-                                            </TabItem>
-
-                                        </TabControl>
+                                        <views:PageDetailView x:Name="JournalPageDetail" Grid.Column="0"
+                                                              Page="{Binding JournalTab.SelectedRecordDetail}"
+                                                              RevealOffset="OnJournalPageDetailRevealOffset">
+                                            <views:PageDetailView.InfoHeader>
+                                                <Expander Header="Journal Record"
+                                                          IsExpanded="True">
+                                                    <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordRows}"
+                                                                  Margin="8,4,0,4">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:InfoRow">
+                                                                <Grid ColumnDefinitions="140,*" Margin="0,2">
+                                                                    <TextBlock Grid.Column="0" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Opacity="0.6" />
+                                                                    <TextBlock Grid.Column="1" Text="{Binding Value}" FontFamily="Courier New" FontSize="12" TextWrapping="Wrap" />
+                                                                </Grid>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </Expander>
+                                            </views:PageDetailView.InfoHeader>
+                                            <views:PageDetailView.ExtraTabs>
+                                                <!-- Tab: Changes -->
+                                                <TabItem Header="Changes">
+                                                    <Grid>
+                                                        <TextBlock IsVisible="{Binding JournalTab.HasComparison,
+                                                                               Converter={x:Static conv:BoolConverters.Not}}"
+                                                                   Text="No comparison available for this page type"
+                                                                   HorizontalAlignment="Center"
+                                                                   VerticalAlignment="Center"
+                                                                   Opacity="0.35"
+                                                                   FontSize="13" />
+                                                        <ScrollViewer IsVisible="{Binding JournalTab.HasComparison}"
+                                                                      VerticalScrollBarVisibility="Auto"
+                                                                      HorizontalScrollBarVisibility="Disabled">
+                                                            <StackPanel Margin="14,10" Spacing="4">
+                                                                <TextBlock Text="{Binding JournalTab.SelectedRecordComparison.ComparedAgainst}"
+                                                                           FontSize="11"
+                                                                           FontWeight="SemiBold"
+                                                                           Opacity="0.6" />
+                                                                <TextBlock Text="No changes detected"
+                                                                           IsVisible="{Binding JournalTab.SelectedRecordComparison.HasAnyChanges,
+                                                                                       Converter={x:Static conv:BoolConverters.Not}}"
+                                                                           FontSize="12"
+                                                                           Opacity="0.45"
+                                                                           Margin="4,4,0,0" />
+                                                                <Expander Header="{Binding JournalTab.SelectedRecordComparison.AddedHeader}"
+                                                                          IsExpanded="True"
+                                                                          IsVisible="{Binding JournalTab.SelectedRecordComparison.HasAdded}">
+                                                                    <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordComparison.AddedRows}"
+                                                                                  Margin="8,4,0,4">
+                                                                        <ItemsControl.ItemTemplate>
+                                                                            <DataTemplate x:DataType="vm:InfoRow">
+                                                                                <TextBlock Text="{Binding Value}"
+                                                                                           FontSize="12"
+                                                                                           FontFamily="Courier New"
+                                                                                           Margin="0,2" />
+                                                                            </DataTemplate>
+                                                                        </ItemsControl.ItemTemplate>
+                                                                    </ItemsControl>
+                                                                </Expander>
+                                                                <Expander Header="{Binding JournalTab.SelectedRecordComparison.RemovedHeader}"
+                                                                          IsExpanded="True"
+                                                                          IsVisible="{Binding JournalTab.SelectedRecordComparison.HasRemoved}">
+                                                                    <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordComparison.RemovedRows}"
+                                                                                  Margin="8,4,0,4">
+                                                                        <ItemsControl.ItemTemplate>
+                                                                            <DataTemplate x:DataType="vm:InfoRow">
+                                                                                <TextBlock Text="{Binding Value}"
+                                                                                           FontSize="12"
+                                                                                           FontFamily="Courier New"
+                                                                                           Margin="0,2" />
+                                                                            </DataTemplate>
+                                                                        </ItemsControl.ItemTemplate>
+                                                                    </ItemsControl>
+                                                                </Expander>
+                                                                <Expander Header="{Binding JournalTab.SelectedRecordComparison.UpdatedHeader}"
+                                                                          IsExpanded="True"
+                                                                          IsVisible="{Binding JournalTab.SelectedRecordComparison.HasUpdated}">
+                                                                    <ItemsControl ItemsSource="{Binding JournalTab.SelectedRecordComparison.UpdatedSections}"
+                                                                                  Margin="4,4,0,4">
+                                                                        <ItemsControl.ItemTemplate>
+                                                                            <DataTemplate x:DataType="vm:UpdatedRecordSectionViewModel">
+                                                                                <Expander Header="{Binding Header}"
+                                                                                          IsExpanded="False"
+                                                                                          Margin="0,2,0,0">
+                                                                                    <ItemsControl ItemsSource="{Binding Changes}" Margin="8,4,0,4">
+                                                                                        <ItemsControl.ItemTemplate>
+                                                                                            <DataTemplate x:DataType="vm:FieldChangeViewModel">
+                                                                                                <StackPanel Margin="0,2,0,6" Spacing="2">
+                                                                                                    <TextBlock Text="{Binding Column}" FontSize="12" FontWeight="SemiBold" />
+                                                                                                    <Grid ColumnDefinitions="56,*" RowDefinitions="Auto,Auto" Margin="8,0,0,0">
+                                                                                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Before" FontSize="11" Opacity="0.55" />
+                                                                                                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Before}"
+                                                                                                                   ToolTip.Tip="{Binding BeforeFull}"
+                                                                                                                   FontFamily="Courier New" FontSize="12" TextWrapping="Wrap" />
+                                                                                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="After" FontSize="11" Opacity="0.55" />
+                                                                                                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding After}"
+                                                                                                                   ToolTip.Tip="{Binding AfterFull}"
+                                                                                                                   FontFamily="Courier New" FontSize="12" TextWrapping="Wrap" />
+                                                                                                    </Grid>
+                                                                                                </StackPanel>
+                                                                                            </DataTemplate>
+                                                                                        </ItemsControl.ItemTemplate>
+                                                                                    </ItemsControl>
+                                                                                </Expander>
+                                                                            </DataTemplate>
+                                                                        </ItemsControl.ItemTemplate>
+                                                                    </ItemsControl>
+                                                                </Expander>
+                                                            </StackPanel>
+                                                        </ScrollViewer>
+                                                    </Grid>
+                                                </TabItem>
+                                            </views:PageDetailView.ExtraTabs>
+                                        </views:PageDetailView>
 
                                         <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
 

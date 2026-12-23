@@ -186,18 +186,18 @@ public partial class MainWindow : Window
         this.FindControl<TabControl>("MainTabControl")!.SelectedIndex = 1;
         if (!Vm.NavigateToPage(e.PageNumber)) return;
 
-        int innerTab = e.RecoveryMethod switch
+        var tab = e.RecoveryMethod switch
         {
-            Core.Shadow.ShadowDatabaseBuilder.RecoveryMethodDeletedCell => 3,
-            Core.Shadow.ShadowDatabaseBuilder.RecoveryMethodCarving     => 4,
-            Core.Shadow.ShadowDatabaseBuilder.RecoveryMethodFreeblock   => 4,
-            Core.Shadow.ShadowDatabaseBuilder.RecoveryMethodManual      => 4,
-            _                                                            => 1,
+            Core.Shadow.ShadowDatabaseBuilder.RecoveryMethodDeletedCell => PageDetailTab.Recovered,
+            Core.Shadow.ShadowDatabaseBuilder.RecoveryMethodCarving     => PageDetailTab.Recovered,
+            Core.Shadow.ShadowDatabaseBuilder.RecoveryMethodFreeblock   => PageDetailTab.Recovered,
+            Core.Shadow.ShadowDatabaseBuilder.RecoveryMethodManual      => PageDetailTab.Recovered,
+            _                                                            => PageDetailTab.Live,
         };
 
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
-            this.FindControl<TabControl>("PageDetailTabControl")!.SelectedIndex = innerTab;
+            this.FindControl<PageDetailView>("PageDetail")!.ShowTab(tab);
             if (e.CellOffset >= 0)
             {
                 Vm.SelectedByteOffset = e.CellOffset;
@@ -514,97 +514,17 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    // ── Cell section expand → scroll hex ─────────────────────────────────────
+    // ── Page detail entry expanded → scroll that view's hex view ─────────────
 
-    private void OnCellSectionExpanded(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Expander exp) return;
-        var hexView = this.FindControl<HexView>("PageHexView");
-        int offset = exp.DataContext switch
-        {
-            CellSectionViewModel vm            => vm.ByteOffset,
-            RemovableCellSectionViewModel rvm  => rvm.ByteOffset,
-            _                                  => -1,
-        };
-        if (offset < 0) return;
-        hexView?.ScrollToByteOffset(offset);
-        hexView?.SetCursorOffset(offset);
-    }
+    private void OnPageDetailRevealOffset(object? sender, RevealOffsetEventArgs e)    => RevealInHex("PageHexView", e);
+    private void OnWalPageDetailRevealOffset(object? sender, RevealOffsetEventArgs e) => RevealInHex("WalHexView", e);
+    private void OnJournalPageDetailRevealOffset(object? sender, RevealOffsetEventArgs e) => RevealInHex("JournalHexView", e);
 
-    private void OnFreeBlockSectionExpanded(object? sender, RoutedEventArgs e)
+    private void RevealInHex(string hexViewName, RevealOffsetEventArgs e)
     {
-        if (sender is not Expander { DataContext: FreeBlockSectionViewModel vm }) return;
-        this.FindControl<HexView>("PageHexView")?.ScrollToByteOffset(vm.ByteOffset);
-    }
-
-    private void OnWalCellSectionExpanded(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Expander { DataContext: CellSectionViewModel vm }) return;
-        var hexView = this.FindControl<HexView>("WalHexView");
-        hexView?.ScrollToByteOffset(vm.ByteOffset);
-        hexView?.SetCursorOffset(vm.ByteOffset);
-    }
-
-    private void OnWalFreeBlockSectionExpanded(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Expander { DataContext: FreeBlockSectionViewModel vm }) return;
-        this.FindControl<HexView>("WalHexView")?.ScrollToByteOffset(vm.ByteOffset);
-    }
-
-    private void OnJournalCellSectionExpanded(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Expander { DataContext: CellSectionViewModel vm }) return;
-        var hexView = this.FindControl<HexView>("JournalHexView");
-        hexView?.ScrollToByteOffset(vm.ByteOffset);
-        hexView?.SetCursorOffset(vm.ByteOffset);
-    }
-
-    private void OnJournalFreeBlockSectionExpanded(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Expander { DataContext: FreeBlockSectionViewModel vm }) return;
-        this.FindControl<HexView>("JournalHexView")?.ScrollToByteOffset(vm.ByteOffset);
-    }
-
-    private void OnFreeBlockRecordClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: FreeBlockRecordEntry entry }) return;
-        var hexView = this.FindControl<HexView>("PageHexView");
-        hexView?.ScrollToByteOffset(entry.ByteOffset);
-        hexView?.SetCursorOffset(entry.ByteOffset);
-    }
-
-    private void OnWalFreeBlockRecordClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: FreeBlockRecordEntry entry }) return;
-        var hexView = this.FindControl<HexView>("WalHexView");
-        hexView?.ScrollToByteOffset(entry.ByteOffset);
-        hexView?.SetCursorOffset(entry.ByteOffset);
-    }
-
-    private void OnJournalFreeBlockRecordClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: FreeBlockRecordEntry entry }) return;
-        var hexView = this.FindControl<HexView>("JournalHexView");
-        hexView?.ScrollToByteOffset(entry.ByteOffset);
-        hexView?.SetCursorOffset(entry.ByteOffset);
-    }
-
-    private void OnUnallocatedRegionSectionExpanded(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Expander { DataContext: UnallocatedRegionSectionViewModel vm }) return;
-        this.FindControl<HexView>("PageHexView")?.ScrollToByteOffset(vm.ByteOffset);
-    }
-
-    private void OnWalUnallocatedRegionSectionExpanded(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Expander { DataContext: UnallocatedRegionSectionViewModel vm }) return;
-        this.FindControl<HexView>("WalHexView")?.ScrollToByteOffset(vm.ByteOffset);
-    }
-
-    private void OnJournalUnallocatedRegionSectionExpanded(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Expander { DataContext: UnallocatedRegionSectionViewModel vm }) return;
-        this.FindControl<HexView>("JournalHexView")?.ScrollToByteOffset(vm.ByteOffset);
+        var hexView = this.FindControl<HexView>(hexViewName);
+        hexView?.ScrollToByteOffset(e.Offset);
+        if (e.PlaceCursor) hexView?.SetCursorOffset(e.Offset);
     }
 
     // ── Go to offset ─────────────────────────────────────────────────────────

@@ -203,11 +203,6 @@ public sealed class MainWindowViewModel : ViewModelBase
         RebuildFilteredUnallocatedSections();
     }
 
-    public ObservableCollection<UnallocatedRegionSectionViewModel> FilteredUnallocatedSections { get; } = [];
-    public bool HasFilteredUnallocatedSections => FilteredUnallocatedSections.Count > 0;
-    public string FilteredUnallocatedTabHeader => FilteredUnallocatedSections.Count > 0
-        ? $"Unallocated ({FilteredUnallocatedSections.Count})"
-        : "Unallocated";
 
     // ── Page type filter ──────────────────────────────────────────────────
     public IReadOnlyList<PageTypeToggleViewModel> PageTypeFilters { get; } = [];
@@ -227,22 +222,15 @@ public sealed class MainWindowViewModel : ViewModelBase
     public ObservableCollection<string> AvailableTableNames { get; } = [];
     public bool HasAvailableTableNames => AvailableTableNames.Count > 0;
 
+    /// <summary>The selected page's Unallocated tab lists only the regions passing the page list's
+    /// unallocated filters, when any are on.</summary>
     private void RebuildFilteredUnallocatedSections()
     {
-        FilteredUnallocatedSections.Clear();
         bool anyActive = FilterHasUnallocated || FilterMinSizeEnabled || FilterMinNonZeroEnabled;
-
-        if (SelectedPageDetail is null) return;
-
-        foreach (var section in SelectedPageDetail.UnallocatedRegionSections)
-        {
-            int nonZero = UnexplainedFilterActive ? section.UnexplainedNonZeroBytes : section.NonZeroBytes;
-            if (!anyActive || RegionMatchesFilter(section.Size, nonZero))
-                FilteredUnallocatedSections.Add(section);
-        }
-
-        this.RaisePropertyChanged(nameof(HasFilteredUnallocatedSections));
-        this.RaisePropertyChanged(nameof(FilteredUnallocatedTabHeader));
+        SelectedPageDetail?.ApplyUnallocatedFilter(anyActive
+            ? section => RegionMatchesFilter(section.Size,
+                UnexplainedFilterActive ? section.UnexplainedNonZeroBytes : section.NonZeroBytes)
+            : null);
     }
 
     private void RefreshAvailableTableNames()

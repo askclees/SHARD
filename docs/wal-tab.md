@@ -74,9 +74,9 @@ An assigned frame shows **→ table** instead of **NO TABLE**, even if all its r
 
 ## Frame detail (centre panel)
 
-### Page Data tab
+### Page Information, Cells and Free Space tabs
 
-Shows the parsed structure of the page carried by the selected frame — identical in layout to the **Cells**, **Freeblocks**, **Unallocated** and **Fragmented Bytes** tabs in the Pages tab. Expanding a cell section scrolls the WAL hex view and places the cursor on the cell's first byte.
+Show the parsed structure of the page carried by the selected frame, with the same tabs and sub-tabs as the Pages tab's [detail panel](pages-tab.md#detail-panel-centre): **Page Information**, **Cells** (**Live**, **Recovered**) and **Free Space** (**Freeblocks**, **Fragmented Bytes**, **Unallocated**). Expanding an entry scrolls the WAL hex view to it; for a cell or record, the cursor is placed on its first byte. The Journal tab shows a journal record's page the same way, with the journal record's details at the top of Page Information.
 
 ### Changes tab
 
