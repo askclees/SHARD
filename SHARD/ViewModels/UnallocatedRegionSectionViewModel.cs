@@ -15,7 +15,7 @@ public sealed class UnallocatedRegionSectionViewModel : ReactiveObject
     public int ByteOffset { get; }
     public int Size { get; }
 
-    /// <summary>Non-zero bytes when the page was read, before recovery (what the page filters use).</summary>
+    /// <summary>Non-zero bytes when the page was read, before recovery.</summary>
     public int NonZeroBytes { get; }
 
     /// <param name="residual">Counts what recovery leaves unexplained in the region now; null
@@ -50,9 +50,6 @@ public sealed class UnallocatedRegionSectionViewModel : ReactiveObject
             return rows;
         }
     }
-
-    /// <summary>Non-zero bytes recovery leaves unexplained now, or <see cref="NonZeroBytes"/> without a counter.</summary>
-    public int UnexplainedNonZeroBytes => _residual?.Invoke(_region).UnexplainedNonZeroBytes ?? NonZeroBytes;
 
     /// <summary>Re-counts after recovered cells were added or removed.</summary>
     public void Refresh() => this.RaisePropertyChanged(nameof(Rows));

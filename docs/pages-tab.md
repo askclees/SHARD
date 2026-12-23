@@ -43,13 +43,15 @@ The filter bar sits above the page list and is split into two rows.
 | Filter | Effect |
 |---|---|
 | Table | Restricts the list to pages belonging to a specific table |
-| Has unallocated | Pages with unallocated space: a gap between the cell pointer array and the cell content area (see [Unallocated](#unallocated)) |
-| Unalloc ≥ N bytes | Pages whose unallocated space is at least N bytes |
-| Non-zero ≥ N bytes | Pages whose unallocated space contains at least N non-zero bytes |
-| unexplained only | With Non-zero ≥ N: counts only the non-zero bytes recovery leaves unexplained (see [Page Information](#page-information)), and includes pages no B-tree uses — freelist, unknown and orphaned pages — each counted as one region covering the whole page. Set N to 1 to list every page with anything left unexplained. Recovery runs on every page the first time it's turned on, so on a large database this can take a moment. |
-| Has deleted pointers | Pages with residual cell pointer values in the gap after the pointer array |
-| Has deleted records | Pages where at least one deleted pointer successfully decoded as a valid record |
-| AND / OR toggle | Controls whether multiple active filters must all match (AND) or any one is sufficient (OR) |
+| Has free space ▾ | Pages with any of the ticked kinds of free space: **Freeblocks**, **Fragmented bytes**, **Unaccounted gaps**, **Unallocated space** (see [Free Space](#free-space)), and **Whole unused page**: freelist, orphaned and unknown pages, counted as a whole |
+| Free space ≥ N bytes | Pages with at least N bytes of free space, summed over the ticked kinds, or over every kind on a table leaf page when none is ticked (a whole unused page counts only when ticked). Two options change what is counted: **excluding recovered** leaves out bytes that recovered records, or SQLite structure such as freeblock headers, account for (see [Page Information](#page-information)); **non-zero only** counts only non-zero bytes. With both on and N set to 1, the list shows every page with non-zero data recovery couldn't explain |
+| Has recovered records ▾ | Pages with any of the ticked kinds of recovered record, as grouped under [Cells → Recovered](#recovered): **Deleted pointer**, **Freeblock**, **Carved (from free space)**, **Carved (from the whole page)** and **Annotated** |
+| Has deleted pointers | Pages with leftover cell pointer values in the gap after the pointer array, whether or not they lead to a valid record |
+| AND / OR toggle | Whether a page must pass all of the free space, size, recovered record and deleted pointer filters that are on (AND), or any one of them (OR). Ticked options within a drop-down always match any of them. Page type and table always narrow the list |
+
+Some filters need recovery to have run on every page: **Whole unused page**, **excluding recovered**, and every recovered record kind except **Deleted pointer**. The first time one of them is used, SHARD runs the same recovery as selecting a page does over every page in the background, so on a large database this can take a moment. The results are kept until the database is reopened. A record annotated by hand counts for **Annotated** the next time the filters change; removing a record with ✕ doesn't change the filters, since the record comes back the next time the page is read.
+
+The filters only choose which pages are listed. A listed page's tabs always show everything on it.
 
 The page count label at the right of the filter bar updates to reflect how many pages pass the current filters.
 
@@ -117,8 +119,6 @@ Each entry shows its offset, size, non-zero bytes and how many are unexplained a
 The gap between the end of the cell pointer array and the start of the cell content area, where SQLite places new cells. There is normally one region per page. Freeblocks are listed only on the **Freeblocks** sub-tab, and other space in the cell content area on the **Fragmented Bytes** sub-tab, so no byte appears in more than one of them. Reserved bytes at the end of the page are in none of them.
 
 Each region shows its offset, total size, and the number of non-zero bytes it contains — useful for identifying areas that may hold remnants of deleted data. **Unexplained** shows how many of those bytes are still unexplained after recovery (see [Page Information](#page-information)).
-
-The page list's unallocated filters use the counts taken before recovery unless **unexplained only** is ticked.
 
 Carving still scans all of the page's free space, not just these regions, so records in freeblocks, fragments and gaps are still recovered.
 

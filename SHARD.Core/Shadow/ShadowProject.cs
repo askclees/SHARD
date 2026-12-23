@@ -345,13 +345,20 @@ public sealed class ShadowProject : IDisposable
     /// includes carves from earlier sessions of a saved project.
     /// </summary>
     public IReadOnlyList<(string TableName, int CellOffset)> ReadOrphanCarvedCells(uint pageNumber) =>
-        ReadOrphanCarvedCells((uint?)pageNumber).Select(c => (c.TableName, c.CellOffset)).ToList();
+        ReadRecoveredCells(ShadowDatabaseBuilder.RecoveryMethodOrphanCarving, pageNumber).Select(c => (c.TableName, c.CellOffset)).ToList();
 
     /// <summary>Every page's records <see cref="CarveUnknownPages"/> carved, read in one pass.</summary>
     public IReadOnlyList<(uint PageNumber, string TableName, int CellOffset)> ReadAllOrphanCarvedCells() =>
-        ReadOrphanCarvedCells(null);
+        ReadRecoveredCells(ShadowDatabaseBuilder.RecoveryMethodOrphanCarving, null);
 
-    private List<(uint PageNumber, string TableName, int CellOffset)> ReadOrphanCarvedCells(uint? pageNumber)
+    /// <summary>The pages holding records annotated by hand (saved with the corrupt-record
+    /// annotation dialog), in this and earlier sessions of the project.</summary>
+    public IReadOnlySet<uint> ReadAnnotatedPages() =>
+        ReadRecoveredCells(ShadowDatabaseBuilder.RecoveryMethodManual, null).Select(c => c.PageNumber).ToHashSet();
+
+    /// <summary>Recovered records with <paramref name="recoveryMethod"/>, on <paramref name="pageNumber"/>
+    /// or on every page, across every recovered table.</summary>
+    private List<(uint PageNumber, string TableName, int CellOffset)> ReadRecoveredCells(string recoveryMethod, uint? pageNumber)
     {
         var result = new List<(uint PageNumber, string TableName, int CellOffset)>();
 
@@ -375,10 +382,11 @@ public sealed class ShadowProject : IDisposable
                 SELECT DISTINCT {pageColumn}, {ShadowDatabaseBuilder.QuoteIdentifier(ShadowDatabaseBuilder.CellOffsetColumn)}
                 FROM {ShadowDatabaseBuilder.QuoteIdentifier(table)}
                 WHERE {ShadowDatabaseBuilder.QuoteIdentifier(ShadowDatabaseBuilder.RecoveryMethodColumn)} = @m
+                  AND {pageColumn} IS NOT NULL
                   AND (@p IS NULL OR {pageColumn} = @p)
                 """;
             command.Parameters.AddWithValue("@p", pageNumber is { } n ? (long)n : DBNull.Value);
-            command.Parameters.AddWithValue("@m", ShadowDatabaseBuilder.RecoveryMethodOrphanCarving);
+            command.Parameters.AddWithValue("@m", recoveryMethod);
             using var reader = command.ExecuteReader();
             string tableName = table[ShadowDatabaseBuilder.RecoveredTablePrefix.Length..];
             while (reader.Read()) result.Add(((uint)reader.GetInt64(0), tableName, (int)reader.GetInt32(1)));

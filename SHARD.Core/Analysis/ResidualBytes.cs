@@ -100,13 +100,18 @@ public static class ResidualBytes
     /// cell pointers to <paramref name="cells"/> (see <see cref="PointersTo"/>). Used for pages
     /// carved as a whole, such as those the orphan-page carver scans.
     /// </summary>
-    public static ResidualCount ForWholePage(SqlitePage page, int reservedBytes, IEnumerable<BTreeLeafCell> cells)
+    public static ResidualCount ForWholePage(SqlitePage page, int reservedBytes, IEnumerable<BTreeLeafCell> cells) =>
+        Count(page.Data, 0, page.Data.Length, WholePageExplained(page, reservedBytes, cells));
+
+    /// <summary>What explains bytes on a page counted as a whole (see <see cref="ForWholePage"/>):
+    /// its structure, <paramref name="cells"/>, and surviving cell pointers to them.</summary>
+    public static List<ByteRange> WholePageExplained(SqlitePage page, int reservedBytes, IEnumerable<BTreeLeafCell> cells)
     {
         var cellList = cells as IReadOnlyCollection<BTreeLeafCell> ?? cells.ToList();
-        return Count(page.Data, 0, page.Data.Length,
-            StructureRanges(page, reservedBytes)
-                .Concat(cellList.Select(ByteRange.Of))
-                .Concat(PointersTo(page.Data, cellList)));
+        return StructureRanges(page, reservedBytes)
+            .Concat(cellList.Select(ByteRange.Of))
+            .Concat(PointersTo(page.Data, cellList))
+            .ToList();
     }
 
     /// <summary>

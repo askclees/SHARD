@@ -448,46 +448,77 @@
                                             </ComboBox>
                                         </StackPanel>
 
-                                        <!-- Unallocated filters -->
+                                        <!-- Free space filters -->
                                         <StackPanel Orientation="Horizontal" Spacing="8"
                                                     Margin="0,0,10,0"
                                                     VerticalAlignment="Center">
-                                            <CheckBox IsChecked="{Binding FilterHasUnallocated}"
-                                                      Content="Has unallocated"
-                                                      FontSize="11"/>
+                                            <DropDownButton Content="{Binding FreeSpaceFilterLabel}"
+                                                            FontSize="11"
+                                                            Padding="6,2"
+                                                            ToolTip.Tip="Pages with any of the ticked kinds of free space">
+                                                <DropDownButton.Flyout>
+                                                    <Flyout Placement="BottomEdgeAlignedLeft">
+                                                        <ItemsControl ItemsSource="{Binding FreeSpaceOptions}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:FilterOptionViewModel">
+                                                                    <CheckBox IsChecked="{Binding IsSelected}"
+                                                                              Content="{Binding Label}"
+                                                                              ToolTip.Tip="{Binding ToolTip}"
+                                                                              FontSize="11" />
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </Flyout>
+                                                </DropDownButton.Flyout>
+                                            </DropDownButton>
                                             <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <CheckBox IsChecked="{Binding FilterMinSizeEnabled}" FontSize="11"/>
-                                                <TextBlock Text="Unalloc ≥" FontSize="11" VerticalAlignment="Center"/>
-                                                <TextBox Text="{Binding FilterMinSize}"
-                                                         IsEnabled="{Binding FilterMinSizeEnabled}"
-                                                         Width="50" FontSize="11" Padding="4,2"/>
+                                                <CheckBox IsChecked="{Binding FilterMinFreeSpaceEnabled}" FontSize="11"/>
+                                                <TextBlock Text="Free space ≥" FontSize="11" VerticalAlignment="Center"/>
+                                                <TextBox Text="{Binding FilterMinFreeSpace}"
+                                                         IsEnabled="{Binding FilterMinFreeSpaceEnabled}"
+                                                         Width="50" FontSize="11" Padding="4,2"
+                                                         ToolTip.Tip="Summed over the ticked kinds of free space, or every kind on a table leaf page when none is ticked"/>
                                                 <TextBlock Text="bytes" FontSize="11" VerticalAlignment="Center"/>
-                                            </StackPanel>
-                                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <CheckBox IsChecked="{Binding FilterMinNonZeroEnabled}" FontSize="11"/>
-                                                <TextBlock Text="Non-zero ≥" FontSize="11" VerticalAlignment="Center"/>
-                                                <TextBox Text="{Binding FilterMinNonZero}"
-                                                         IsEnabled="{Binding FilterMinNonZeroEnabled}"
-                                                         Width="50" FontSize="11" Padding="4,2"/>
-                                                <TextBlock Text="bytes" FontSize="11" VerticalAlignment="Center"/>
-                                                <CheckBox IsChecked="{Binding FilterUnexplainedOnly}"
-                                                          IsEnabled="{Binding FilterMinNonZeroEnabled}"
-                                                          Content="unexplained only"
+                                                <CheckBox IsChecked="{Binding FilterExcludeRecovered}"
+                                                          IsEnabled="{Binding FilterMinFreeSpaceEnabled}"
+                                                          Content="excluding recovered"
                                                           FontSize="11"
-                                                          ToolTip.Tip="Count only the non-zero bytes recovery leaves unexplained, and include pages no B-tree uses (counted whole). Runs recovery on every page the first time it's turned on."/>
+                                                          ToolTip.Tip="Leave out bytes recovered records, or SQLite structure such as freeblock headers, account for. Runs recovery on every page the first time it's turned on."/>
+                                                <CheckBox IsChecked="{Binding FilterNonZeroOnly}"
+                                                          IsEnabled="{Binding FilterMinFreeSpaceEnabled}"
+                                                          Content="non-zero only"
+                                                          FontSize="11"
+                                                          ToolTip.Tip="Count only non-zero bytes"/>
                                             </StackPanel>
                                         </StackPanel>
 
-                                        <!-- Deleted filters -->
+                                        <!-- Recovered record and deleted pointer filters -->
                                         <StackPanel Orientation="Horizontal" Spacing="8"
                                                     Margin="0,0,10,0"
                                                     VerticalAlignment="Center">
+                                            <DropDownButton Content="{Binding RecoveredFilterLabel}"
+                                                            FontSize="11"
+                                                            Padding="6,2"
+                                                            ToolTip.Tip="Pages with any of the ticked kinds of recovered record. Kinds other than deleted pointer run recovery on every page the first time they're used.">
+                                                <DropDownButton.Flyout>
+                                                    <Flyout Placement="BottomEdgeAlignedLeft">
+                                                        <ItemsControl ItemsSource="{Binding RecoveredOptions}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:FilterOptionViewModel">
+                                                                    <CheckBox IsChecked="{Binding IsSelected}"
+                                                                              Content="{Binding Label}"
+                                                                              ToolTip.Tip="{Binding ToolTip}"
+                                                                              FontSize="11" />
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </Flyout>
+                                                </DropDownButton.Flyout>
+                                            </DropDownButton>
                                             <CheckBox IsChecked="{Binding FilterHasDeletedPointers}"
                                                       Content="Has deleted pointers"
-                                                      FontSize="11"/>
-                                            <CheckBox IsChecked="{Binding FilterHasDeletedRecords}"
-                                                      Content="Has deleted records"
-                                                      FontSize="11"/>
+                                                      FontSize="11"
+                                                      ToolTip.Tip="Pages with leftover cell pointers after the pointer array, whether or not they lead to a valid record"/>
                                         </StackPanel>
 
                                         <!-- Logic toggle + count -->

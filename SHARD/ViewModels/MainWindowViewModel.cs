@@ -65,68 +65,51 @@ public sealed class MainWindowViewModel : ViewModelBase
     public BulkObservableCollection<PageListEntryViewModel> FilteredPages { get; } = [];
 
     // ── Page filters ──────────────────────────────────────────────────────
-    private bool _filterHasUnallocated;
-    public bool FilterHasUnallocated
+    /// <summary>Has free space: the kinds a page must have any of.</summary>
+    public IReadOnlyList<FilterOptionViewModel> FreeSpaceOptions { get; } = [];
+
+    /// <summary>Has recovered records: the kinds a page must have any of.</summary>
+    public IReadOnlyList<FilterOptionViewModel> RecoveredOptions { get; } = [];
+
+    private bool _filterMinFreeSpaceEnabled;
+    public bool FilterMinFreeSpaceEnabled
     {
-        get => _filterHasUnallocated;
-        set { this.RaiseAndSetIfChanged(ref _filterHasUnallocated, value); RebuildFilteredPages(); }
+        get => _filterMinFreeSpaceEnabled;
+        set { this.RaiseAndSetIfChanged(ref _filterMinFreeSpaceEnabled, value); RebuildFilteredPages(); }
     }
 
-    private bool _filterMinSizeEnabled;
-    public bool FilterMinSizeEnabled
+    private int _filterMinFreeSpace = 1;
+    public int FilterMinFreeSpace
     {
-        get => _filterMinSizeEnabled;
-        set { this.RaiseAndSetIfChanged(ref _filterMinSizeEnabled, value); RebuildFilteredPages(); }
+        get => _filterMinFreeSpace;
+        set { this.RaiseAndSetIfChanged(ref _filterMinFreeSpace, value); if (_filterMinFreeSpaceEnabled) RebuildFilteredPages(); }
     }
 
-    private int _filterMinSize = 1;
-    public int FilterMinSize
-    {
-        get => _filterMinSize;
-        set { this.RaiseAndSetIfChanged(ref _filterMinSize, value); if (_filterMinSizeEnabled) RebuildFilteredPages(); }
-    }
-
-    private bool _filterMinNonZeroEnabled;
-    public bool FilterMinNonZeroEnabled
-    {
-        get => _filterMinNonZeroEnabled;
-        set { this.RaiseAndSetIfChanged(ref _filterMinNonZeroEnabled, value); RebuildFilteredPages(); }
-    }
-
-    private int _filterMinNonZero = 1;
-    public int FilterMinNonZero
-    {
-        get => _filterMinNonZero;
-        set { this.RaiseAndSetIfChanged(ref _filterMinNonZero, value); if (_filterMinNonZeroEnabled) RebuildFilteredPages(); }
-    }
-
-    private bool _filterUnexplainedOnly;
+    private bool _filterExcludeRecovered;
     /// <summary>
-    /// Makes the unallocated filters count only the non-zero bytes recovery leaves unexplained,
-    /// and count each page no B-tree uses as one region covering the whole page. Needs recovery run
-    /// on every page, so the counts are taken the first time it's on and kept until the page list
-    /// is rebuilt (see <see cref="CountUnexplainedThenRebuildAsync"/>).
+    /// Makes the free space size filter leave out bytes recovered records (or SQLite structure)
+    /// account for. Needs recovery run on every page, so the counts are taken the first time it's
+    /// needed and kept until the page list is rebuilt (see <see cref="CountAfterRecoveryThenRebuildAsync"/>).
     /// </summary>
-    public bool FilterUnexplainedOnly
+    public bool FilterExcludeRecovered
     {
-        get => _filterUnexplainedOnly;
-        set { this.RaiseAndSetIfChanged(ref _filterUnexplainedOnly, value); RebuildFilteredPages(); }
+        get => _filterExcludeRecovered;
+        set { this.RaiseAndSetIfChanged(ref _filterExcludeRecovered, value); if (_filterMinFreeSpaceEnabled) RebuildFilteredPages(); }
     }
 
-    private bool UnexplainedFilterActive => FilterMinNonZeroEnabled && FilterUnexplainedOnly;
+    private bool _filterNonZeroOnly;
+    /// <summary>Makes the free space size filter count only non-zero bytes.</summary>
+    public bool FilterNonZeroOnly
+    {
+        get => _filterNonZeroOnly;
+        set { this.RaiseAndSetIfChanged(ref _filterNonZeroOnly, value); if (_filterMinFreeSpaceEnabled) RebuildFilteredPages(); }
+    }
 
     private bool _filterHasDeletedPointers;
     public bool FilterHasDeletedPointers
     {
         get => _filterHasDeletedPointers;
         set { this.RaiseAndSetIfChanged(ref _filterHasDeletedPointers, value); RebuildFilteredPages(); }
-    }
-
-    private bool _filterHasDeletedRecords;
-    public bool FilterHasDeletedRecords
-    {
-        get => _filterHasDeletedRecords;
-        set { this.RaiseAndSetIfChanged(ref _filterHasDeletedRecords, value); RebuildFilteredPages(); }
     }
 
     private bool _useOrLogic;
@@ -142,6 +125,21 @@ public sealed class MainWindowViewModel : ViewModelBase
     }
     public string LogicModeLabel => UseOrLogic ? "OR" : "AND";
 
+    /// <summary>The drop-down buttons' labels: what is ticked, or "any".</summary>
+    public string FreeSpaceFilterLabel => OptionsLabel("Has free space", FreeSpaceOptions);
+    public string RecoveredFilterLabel => OptionsLabel("Has recovered records", RecoveredOptions);
+
+    private static string OptionsLabel(string name, IReadOnlyList<FilterOptionViewModel> options)
+    {
+        var ticked = options.Where(o => o.IsSelected).Select(o => o.Label).ToList();
+        return ticked.Count switch
+        {
+            0 => name,
+            1 => $"{name}: {ticked[0]}",
+            _ => $"{name}: {ticked.Count} kinds",
+        };
+    }
+
     private string _filterCountLabel = "";
     public string FilterCountLabel
     {
@@ -149,34 +147,38 @@ public sealed class MainWindowViewModel : ViewModelBase
         private set => this.RaiseAndSetIfChanged(ref _filterCountLabel, value);
     }
 
-    private bool RegionMatchesFilter(int size, int nonZeroBytes)
+    private PageFilterSettings CurrentFilter => new(
+        Kinds:            (FreeSpaceKind)FreeSpaceOptions.Where(o => o.IsSelected).Sum(o => o.Flag),
+        MinBytes:         FilterMinFreeSpaceEnabled ? FilterMinFreeSpace : null,
+        ExcludeRecovered: FilterExcludeRecovered,
+        NonZeroOnly:      FilterNonZeroOnly,
+        Recovered:        (RecoveredRecordKind)RecoveredOptions.Where(o => o.IsSelected).Sum(o => o.Flag),
+        DeletedPointers:  FilterHasDeletedPointers,
+        UseOr:            UseOrLogic);
+
+    private void OnFilterOptionChanged()
     {
-        var results = new List<bool>();
-        if (FilterHasUnallocated)    results.Add(size > 0);
-        if (FilterMinSizeEnabled)    results.Add(size >= FilterMinSize);
-        if (FilterMinNonZeroEnabled) results.Add(nonZeroBytes >= FilterMinNonZero);
-        return UseOrLogic ? results.Any(r => r) : results.All(r => r);
+        this.RaisePropertyChanged(nameof(FreeSpaceFilterLabel));
+        this.RaisePropertyChanged(nameof(RecoveredFilterLabel));
+        RebuildFilteredPages();
     }
 
     private void RebuildFilteredPages()
     {
-        // The unexplained counts are made on a background thread the first time they're needed;
-        // the list is rebuilt once they're in, with whatever the filters are by then. While other
-        // work runs (e.g. a file loading), counting waits until it's done.
-        if (_countingUnexplained) return;
-        if (UnexplainedFilterActive && Database is not null && Pages.Any(p => p.UnexplainedRegions is null))
+        // The after-recovery counts are made on a background thread the first time a filter needs
+        // them; the list is rebuilt once they're in, with whatever the filters are by then. While
+        // other work runs (e.g. a file loading), counting waits until it's done.
+        if (_countingAfterRecovery) return;
+        var filter = CurrentFilter;
+        if (filter.NeedsRecovery && Database is not null && Pages.Any(p => p.FreeSpaceAfterRecovery is null))
         {
             if (IsLoading) _rebuildWhenIdle = true;
-            else _ = CountUnexplainedThenRebuildAsync();
+            else _ = CountAfterRecoveryThenRebuildAsync();
             return;
         }
 
-        bool anyTypeSelected    = PageTypeFilters.Any(f => f.IsSelected);
-        bool anyUnallocActive       = FilterHasUnallocated || FilterMinSizeEnabled || FilterMinNonZeroEnabled;
-        bool deletedActive          = FilterHasDeletedPointers;
-        bool deletedRecordsActive   = FilterHasDeletedRecords;
-        bool hasTableFilter     = !string.IsNullOrEmpty(_filterTableName);
-        bool unexplained        = anyUnallocActive && UnexplainedFilterActive;
+        bool anyTypeSelected = PageTypeFilters.Any(f => f.IsSelected);
+        bool hasTableFilter  = !string.IsNullOrEmpty(_filterTableName);
 
         var matches = new List<PageListEntryViewModel>();
         foreach (var page in Pages)
@@ -185,12 +187,7 @@ public sealed class MainWindowViewModel : ViewModelBase
                 continue;
             if (hasTableFilter && page.TableName != _filterTableName)
                 continue;
-            var regions = unexplained ? page.UnexplainedRegions ?? page.UnallocatedRegions : page.UnallocatedRegions;
-            if (anyUnallocActive && !regions.Any(r => RegionMatchesFilter(r.Size, r.NonZeroBytes)))
-                continue;
-            if (deletedActive && !page.HasDeletedPointers)
-                continue;
-            if (deletedRecordsActive && !page.HasDeletedRecords)
+            if (!PageFilter.Matches(page, filter))
                 continue;
             matches.Add(page);
         }
@@ -199,10 +196,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         FilterCountLabel = FilteredPages.Count == Pages.Count
             ? $"{Pages.Count} pages"
             : $"{FilteredPages.Count} of {Pages.Count} pages";
-
-        RebuildFilteredUnallocatedSections();
     }
-
 
     // ── Page type filter ──────────────────────────────────────────────────
     public IReadOnlyList<PageTypeToggleViewModel> PageTypeFilters { get; } = [];
@@ -222,17 +216,6 @@ public sealed class MainWindowViewModel : ViewModelBase
     public ObservableCollection<string> AvailableTableNames { get; } = [];
     public bool HasAvailableTableNames => AvailableTableNames.Count > 0;
 
-    /// <summary>The selected page's Unallocated tab lists only the regions passing the page list's
-    /// unallocated filters, when any are on.</summary>
-    private void RebuildFilteredUnallocatedSections()
-    {
-        bool anyActive = FilterHasUnallocated || FilterMinSizeEnabled || FilterMinNonZeroEnabled;
-        SelectedPageDetail?.ApplyUnallocatedFilter(anyActive
-            ? section => RegionMatchesFilter(section.Size,
-                UnexplainedFilterActive ? section.UnexplainedNonZeroBytes : section.NonZeroBytes)
-            : null);
-    }
-
     private void RefreshAvailableTableNames()
     {
         AvailableTableNames.Clear();
@@ -244,15 +227,11 @@ public sealed class MainWindowViewModel : ViewModelBase
 
     private static PageListEntryViewModel MakePageListEntry(SqlitePage page, string? tableName = null)
     {
-        var regions = new List<(int Size, int NonZeroBytes)>();
-        if (page is TableBTreeLeafPage tlp)
-        {
-            foreach (var r in tlp.UnallocatedRegions)
-                regions.Add((r.Size, r.NonZeroBytes));
-        }
+        var freeSpace = page is TableBTreeLeafPage tlp ? FreeSpace.CountByKind(tlp) : null;
         bool hasDeletedPointers = page is BTreePage bp && bp.DeletedCellPointers.Count > 0;
-        bool hasDeletedRecords  = page is TableBTreeLeafPage tlp2 && tlp2.DeletedCells.Count > 0;
-        return new PageListEntryViewModel(page.PageNumber, page.PageType, tableName, regions, hasDeletedPointers, hasDeletedRecords);
+        var recovered = page is TableBTreeLeafPage { DeletedCells.Count: > 0 }
+            ? RecoveredRecordKind.DeletedPointer : RecoveredRecordKind.None;
+        return new PageListEntryViewModel(page.PageNumber, page.PageType, tableName, freeSpace, hasDeletedPointers, recovered);
     }
 
     /// <summary>
@@ -331,33 +310,50 @@ public sealed class MainWindowViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Counts the unexplained bytes of every page in the list that hasn't been counted yet, running
-    /// the same recovery as selecting it does. Table leaf pages count per unallocated region;
-    /// unclaimed pages count whole, as one region the size of the page.
+    /// <see cref="FreeSpace.CountWholePage"/> for a page no B-tree claims, explaining the records
+    /// recovered from it (see <see cref="WholePageResidual"/>).
     /// </summary>
-    private async Task CountUnexplainedThenRebuildAsync()
+    private SpaceCount WholePageSpace(SqlitePage page)
+    {
+        _freelistTrunks ??= Database is null
+            ? new Dictionary<uint, FreelistTrunkPage>()
+            : OrphanPageCarver.ReadFreelistTrunks(Database);
+        IEnumerable<BTreeLeafCell> cells = page.CarvedRecoveredCells;
+        if (page is TableBTreeLeafPage tlp)
+            cells = cells.Concat(tlp.DeletedCells).Concat(tlp.CarvedCells)
+                .Concat(tlp.FreeblockCells).Concat(tlp.AnnotatedCells);
+        return OrphanPageCarver.WholePageSpace(page, Database?.Header.ReservedBytesPerPage ?? 0,
+            cells.ToList(), _freelistTrunks);
+    }
+
+    /// <summary>
+    /// Runs the same recovery as selecting a page does on every page in the list not yet counted,
+    /// and records its free space after recovery and the kinds of record recovered from it.
+    /// </summary>
+    private async Task CountAfterRecoveryThenRebuildAsync()
     {
         if (Database is null) return;
-        _countingUnexplained = true;
+        _countingAfterRecovery = true;
         BeginBusy();
         try
         {
-            Report("Counting unexplained bytes…");
+            Report("Running recovery on every page…");
             var orphanOffsets = ReadOrphanOffsets();
+            var annotatedPages = ReadAnnotatedPages();
             var entries = Pages.ToList();
             var database = Database;
-            await InBackground(() => CountUnexplained(database, entries, orphanOffsets));
+            await InBackground(() => CountAfterRecovery(database, entries, orphanOffsets, annotatedPages));
         }
-        catch { /* uncounted pages fall back to their raw counts */ }
+        catch { /* uncounted pages fall back to their counts as read */ }
         finally
         {
-            _countingUnexplained = false;
+            _countingAfterRecovery = false;
             EndBusy();
         }
         RebuildFilteredPages();
     }
 
-    private bool _countingUnexplained;
+    private bool _countingAfterRecovery;
     private bool _rebuildWhenIdle;
 
     /// <summary>The offsets Carve Unknown Pages stored for each page, read from the project.</summary>
@@ -373,45 +369,55 @@ public sealed class MainWindowViewModel : ViewModelBase
         catch { return []; } // nothing carved yet, or the project can't be read
     }
 
-    /// <summary>
-    /// Sets <see cref="PageListEntryViewModel.UnexplainedRegions"/> on each of
-    /// <paramref name="entries"/> not yet counted. Runs on a background thread: it touches only
-    /// the entries, pages it reads itself, and caches filled in while loading.
-    /// </summary>
-    private void CountUnexplained(SqliteForensicDatabase database, List<PageListEntryViewModel> entries,
-        Dictionary<uint, List<int>> orphanOffsets)
+    /// <summary>The pages with records annotated by hand, read from the project.</summary>
+    private IReadOnlySet<uint> ReadAnnotatedPages()
     {
+        if (Project is null) return new HashSet<uint>();
+        try { return Project.ReadAnnotatedPages(); }
+        catch { return new HashSet<uint>(); } // no recovered tables yet, or the project can't be read
+    }
 
-        int usableSize = database.Layout.UsableSize;
+    /// <summary>
+    /// Sets <see cref="PageListEntryViewModel.FreeSpaceAfterRecovery"/> and
+    /// <see cref="PageListEntryViewModel.Recovered"/> on each of <paramref name="entries"/> not yet
+    /// counted. Runs on a background thread: it touches only the entries, pages it reads itself,
+    /// and caches filled in while loading.
+    /// </summary>
+    private void CountAfterRecovery(SqliteForensicDatabase database, List<PageListEntryViewModel> entries,
+        Dictionary<uint, List<int>> orphanOffsets, IReadOnlySet<uint> annotatedPages)
+    {
         int done = 0;
         foreach (var entry in entries)
         {
             if (++done % 2000 == 0)
-                Report($"Counting unexplained bytes… {done:N0}/{entries.Count:N0} pages");
-            if (entry.UnexplainedRegions is not null) continue;
+                Report($"Running recovery on every page… {done:N0}/{entries.Count:N0} pages");
+            if (entry.FreeSpaceAfterRecovery is not null) continue;
             try
             {
                 var page = database.ReadPage(entry.PageNumber);
                 RunPageRecovery(page, entry.TableName, orphanOffsets.GetValueOrDefault(entry.PageNumber) ?? []);
+
+                var recovered = RecoveredRecordKind.None;
+                if (page is TableBTreeLeafPage leaf)
+                {
+                    if (leaf.DeletedCells.Count > 0)   recovered |= RecoveredRecordKind.DeletedPointer;
+                    if (leaf.FreeblockCells.Count > 0) recovered |= RecoveredRecordKind.Freeblock;
+                    if (leaf.CarvedCells.Count > 0)    recovered |= RecoveredRecordKind.Carved;
+                }
+                if (page.CarvedRecoveredCells.Count > 0)        recovered |= RecoveredRecordKind.PageCarved;
+                if (annotatedPages.Contains(entry.PageNumber))  recovered |= RecoveredRecordKind.Annotated;
+                entry.Recovered = recovered;
+
+                var counts = page is TableBTreeLeafPage tlp
+                    ? FreeSpace.CountByKind(tlp, tlp.ExplainedRanges().ToList())
+                    : new Dictionary<FreeSpaceKind, SpaceCount>();
                 if (IsUnclaimed(entry.PageNumber))
-                {
-                    var count = WholePageResidual(page);
-                    entry.UnexplainedRegions = count.NonZeroBytes > 0
-                        ? [(usableSize, count.UnexplainedNonZeroBytes)]
-                        : [];
-                }
-                else if (page is TableBTreeLeafPage tlp)
-                {
-                    var explained = tlp.ExplainedRanges().ToList();
-                    entry.UnexplainedRegions = tlp.UnallocatedRegions
-                        .Select(r => (r.Size, ResidualBytes.Count(tlp.Data, r.Offset, r.End, explained).UnexplainedNonZeroBytes))
-                        .ToList();
-                }
-                else entry.UnexplainedRegions = [];
+                    counts[FreeSpaceKind.WholePage] = WholePageSpace(page);
+                entry.FreeSpaceAfterRecovery = counts;
             }
             catch
             {
-                entry.UnexplainedRegions = entry.UnallocatedRegions; // fall back to the raw counts
+                entry.FreeSpaceAfterRecovery = entry.FreeSpace; // fall back to the counts as read
             }
         }
     }
@@ -523,7 +529,6 @@ public sealed class MainWindowViewModel : ViewModelBase
         private set
         {
             this.RaiseAndSetIfChanged(ref _selectedPageDetail, value);
-            RebuildFilteredUnallocatedSections();
         }
     }
 
@@ -906,6 +911,8 @@ public sealed class MainWindowViewModel : ViewModelBase
         try
         {
             annotationVm.SaveToProject(Project, SelectedPage!.PageNumber);
+            // So the "Annotated" filter finds the page (taking effect when the filters next change)
+            SelectedPage.Recovered |= RecoveredRecordKind.Annotated;
             StatusText = $"Corrupt record annotation saved at offset {SelectedByteOffset} " +
                          $"→ {ShadowDatabaseBuilder.RecoveredTablePrefix}{tableName}";
 
@@ -1044,6 +1051,27 @@ public sealed class MainWindowViewModel : ViewModelBase
             new(PageType.PointerMap,         RebuildFilteredPages),
             new(PageType.LockByte,           RebuildFilteredPages),
             new(PageType.Unknown,            RebuildFilteredPages),
+        };
+
+        FreeSpaceOptions = new List<FilterOptionViewModel>
+        {
+            new("Freeblocks",        (int)FreeSpaceKind.Freeblocks,      OnFilterOptionChanged),
+            new("Fragmented bytes",  (int)FreeSpaceKind.FragmentedBytes, OnFilterOptionChanged,
+                "Runs of 1-3 bytes in the cell content area that are neither a cell nor a freeblock"),
+            new("Unaccounted gaps",  (int)FreeSpaceKind.UnaccountedGaps, OnFilterOptionChanged,
+                "Runs of 4 or more bytes in the cell content area that are neither a cell nor a freeblock"),
+            new("Unallocated space", (int)FreeSpaceKind.Unallocated,     OnFilterOptionChanged,
+                "The gap between the cell pointer array and the cell content area"),
+            new("Whole unused page", (int)FreeSpaceKind.WholePage,       OnFilterOptionChanged,
+                "Freelist, orphaned and unknown pages, counted as a whole. Runs recovery on every page the first time it's used."),
+        };
+        RecoveredOptions = new List<FilterOptionViewModel>
+        {
+            new("Deleted pointer",              (int)RecoveredRecordKind.DeletedPointer, OnFilterOptionChanged),
+            new("Freeblock",                    (int)RecoveredRecordKind.Freeblock,      OnFilterOptionChanged),
+            new("Carved (from free space)",     (int)RecoveredRecordKind.Carved,         OnFilterOptionChanged),
+            new("Carved (from the whole page)", (int)RecoveredRecordKind.PageCarved,     OnFilterOptionChanged),
+            new("Annotated",                    (int)RecoveredRecordKind.Annotated,      OnFilterOptionChanged),
         };
     }
 
